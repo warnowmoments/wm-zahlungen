@@ -10118,6 +10118,7 @@ function amounts(r){
  var paid=r.central_paid_amount!=null?c2(r.central_paid_amount):Math.max(0,doc-open);
  return {open:open,doc:doc,paid:paid};
 }
+function plusBankDays(d,n){var t=new Date(d+'T12:00:00Z');while(n>0){t.setUTCDate(t.getUTCDate()+1);var w=t.getUTCDay();if(w!==0&&w!==6)n--;}return t.toISOString().slice(0,10);}
 function classify(rows,ctx,day,isPaidInvoiceFn){
  var R={rechnungOffen:[],rechnungFehlt:[],anzahlungOffen:[],ohneDatum:[],kuenftig:[],ausgeschlossen:[],verbindlichkeiten:[],widerspruch:[],paymentOnly:[]};
  var seen={};
@@ -10152,7 +10153,7 @@ function classify(rows,ctx,day,isPaidInvoiceFn){
    var toInvoice=Math.max(0,A.doc-A.paid);
    R.rechnungFehlt.push(Object.assign({},base,{toInvoice:toInvoice,since:daysBetween(sv.date,day),fullyPaid:A.doc>0&&toInvoice===0}));
   }else if(sv.date){
-   if(short>0)R.anzahlungOffen.push(Object.assign({},base,{short:short,due:depDue,over:depDue&&depDue<day?daysBetween(depDue,day):0,dunnable:!!depDue&&daysBetween(depDue,day)>=3,stage:last?'2. Mahnung':'1. Mahnung'}));
+   if(short>0){var rl=reminder&&reminder.level,fin=rl==='Letzte Anzahlungserinnerung';R.anzahlungOffen.push(Object.assign({},base,{short:short,due:depDue,over:depDue&&depDue<day?daysBetween(depDue,day):0,dunnable:!!depDue&&daysBetween(depDue,day)>=3,stage:fin?'Rücktritt prüfen':(rl==='Anzahlungserinnerung'?'Letzte Anzahlungserinnerung':'Anzahlungserinnerung'),finalExpired:fin&&!!isoDay(reminder.due_date)&&plusBankDays(isoDay(reminder.due_date),2)<=day}));}
    else R.kuenftig.push(base);
   }else R.ohneDatum.push(Object.assign({},base,{short:short}));
  });
@@ -10276,11 +10277,11 @@ function tbl(head,rows,empty){
  if(!rows.length)return '<p class="muted" style="padding:10px">'+esc(empty||'Keine Einträge.')+'</p>';
  return '<div class="table-wrap" style="overflow:auto"><table class="s9table"><tr>'+head.map(function(h){return '<th'+(h.r?' style="text-align:right"':'')+'>'+esc(h.t||h)+'</th>'}).join('')+'</tr>'+rows.join('')+'</table></div>';
 }
-function btns(r,dun){return '<button class="mini edit" data-wmgf="edit" data-id="'+esc(r.id)+'">Bearbeiten</button>'+(dun?' <button class="mini remind" data-wmgf="remind" data-id="'+esc(r.id)+'">Mahnung</button>':'')}
+function btns(r,dun,label){return '<button class="mini edit" data-wmgf="edit" data-id="'+esc(r.id)+'">Bearbeiten</button>'+(dun?' <button class="mini remind" data-wmgf="remind" data-id="'+esc(r.id)+'">'+esc(label||'Mahnung')+'</button>':'')}
 function overdueText(r){return r.over>0?'<b style="color:#b42318">'+r.over+' Tage</b>':'–'}
 function dunText(r){
  if(r.reminder){var x=r.reminder;return '<span class="badge yellow">'+esc(x.level)+' erstellt</span><div class="muted">Erstellt am '+esc(de(x.created_at))+'<br>Neues Zahlungsziel: '+esc(de(x.due_date))+'<br>Versand nicht dokumentiert'+(x.legacy?'<br>Nach vorhandenem Notizvermerk':'')+'</div>';}
- return r.dunnable?'<span class="badge red">mahnfähig · '+esc(r.stage)+'</span>'+(r.last?'<div class="muted">letzte Mahnung '+esc(de(r.last))+'</div>':''):(r.over>0?'<span class="badge yellow">Karenz (3 Tage)</span>':'');
+ return r.dunnable?'<span class="badge red">'+(r.short!=null?'fällig':'mahnfähig')+' · '+esc(r.stage)+'</span>'+(r.last?'<div class="muted">letzte Mahnung '+esc(de(r.last))+'</div>':''):(r.over>0?'<span class="badge yellow">Karenz (3 Tage)</span>':'');
 }
 function forderungenHTML(cl,meta){
  var c=cl.cards,h='<section class="s9"><h2>Forderungen &amp; Mahnung</h2>';
@@ -10303,7 +10304,7 @@ function forderungenHTML(cl,meta){
  }),'Keine offenen Kundenrechnungen.');
  h+='<h3>Anzahlungen offen – Fahrt liegt in der Zukunft ('+c.anz.n+')</h3>';
  h+=tbl(['Kunde','AB','Leistungsdatum','Anzahlung fällig','Überfällig',{t:'Anzahlung gefordert',r:1},{t:'Noch offen',r:1},'Mahnstatus',''],cl.anzahlungOffen.map(function(r){
-  return '<tr><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.ab)+'</td><td>'+esc(de(r.service))+'</td><td>'+esc(de(r.due))+'</td><td>'+overdueText(r)+'</td><td style="text-align:right">'+money(r.deposit)+'</td><td style="text-align:right"><b>'+money(r.short)+'</b></td><td>'+dunText(r)+'</td><td>'+btns(r,r.dunnable)+'</td></tr>';
+  return '<tr><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.ab)+'</td><td>'+esc(de(r.service))+'</td><td>'+esc(de(r.due))+'</td><td>'+overdueText(r)+'</td><td style="text-align:right">'+money(r.deposit)+'</td><td style="text-align:right"><b>'+money(r.short)+'</b></td><td>'+dunText(r)+(r.finalExpired?'<div style="color:#b42318;font-weight:600;margin-top:4px">Frist abgelaufen: Konto prüfen, dann Termin freigeben</div>':'')+'</td><td>'+btns(r,r.dunnable,'Erinnerung')+'</td></tr>';
  }),'Keine offenen Anzahlungen.');
  function det(title,n,body){return '<details class="s9details" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">'+esc(title)+' ('+n+')</summary>'+body+'</details>'}
  h+=det('ABs ohne Leistungsdatum – Prüffälle',c.ohneDatum.n,tbl(['Kunde','AB',{t:'Anzahlung offen',r:1},''],cl.ohneDatum.map(function(r){return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.ab)+'</td><td style="text-align:right">'+money(r.short)+'</td><td>'+btns(r,false)+'</td></tr>'}),'Keine.'));
@@ -10991,7 +10992,9 @@ window.WMBANKNAV59={sync:sync,findTab:findTab,bankTab:bankTab};
 (function(root){
 'use strict';
 var PREFIX='[WM_REMINDER_V1]';
-var LEVELS=['Zahlungserinnerung','1. Mahnung','2. Mahnung','Letzte Mahnung'];
+var INV_LEVELS=['Zahlungserinnerung','1. Mahnung','2. Mahnung','Letzte Mahnung'];
+var DEP_LEVELS=['Anzahlungserinnerung','Letzte Anzahlungserinnerung'];
+var LEVELS=INV_LEVELS.concat(DEP_LEVELS);
 var state=null,busy=false;
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var cents=function(x){var n=Number(x);return Number.isFinite(n)?Math.round(n*100):0};
@@ -11012,15 +11015,37 @@ function history(notes,row){
 }
 function latest(notes,row){var a=history(notes,row);return a.length?a[a.length-1]:null;}
 function defaultTemplate(){return 'Sehr geehrte Damen und Herren,\n\nfür den Beleg {{beleg}} ist nach unseren Unterlagen noch ein Betrag von {{betrag}} offen.\n\nBitte überweisen Sie den offenen Betrag bis zum {{zahlungsziel}} auf das unten genannte Geschäftskonto. Geben Sie als Verwendungszweck bitte die Belegnummer {{beleg}} an.\n\nSollten Sie den Betrag inzwischen beglichen haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.\n\nMit freundlichen Grüßen\nWarnow Moments';}
-function resolveText(template,draft){return String(template||'').replace(/\{\{beleg\}\}/g,draft.document_number).replace(/\{\{betrag\}\}/g,money(draft.amount_cents)).replace(/\{\{zahlungsziel\}\}/g,dateDE(draft.due_date));}
-function fingerprint(d){return JSON.stringify({transaction_id:d.transaction_id,document_number:d.document_number,customer_name:d.customer_name,address:d.address,postal_city:d.postal_city,amount_cents:d.amount_cents,level:d.level,due_date:d.due_date,text:d.text,internal_note:d.internal_note});}
+var BANKTEXT='Kontoinhaber: CJ Warnow Moments UG (haftungsbeschränkt)\nIBAN: DE90 1001 0123 4116 6166 50 · BIC: QNTODEB2XXX\nVerwendungszweck: {{beleg}}';
+// 14.1: Anzahlungserinnerungen (höchstens zwei), Texte per du, Rücktritt nach Ziffer 3.4 der Mietbedingungen
+function depositTemplate(level){
+ if(level==='Letzte Anzahlungserinnerung')return 'Hallo {{name}},\n\ntrotz unserer Erinnerung vom {{erinnerung1}} ist die Anzahlung über {{betrag}} für deine Fahrt am {{fahrtdatum}} leider noch nicht bei uns eingegangen.\n\nWir halten dir den Termin gern frei, brauchen dafür aber deine Zahlung. Bitte überweise die Anzahlung bis spätestens {{zahlungsziel}}:\n\n'+BANKTEXT+'\n\nIst bis zu diesem Tag keine Zahlung erfolgt, treten wir hiermit schon jetzt nach Ziffer 3.4 unserer Mietbedingungen vom Mietvertrag {{beleg}} zurück und geben den Termin für andere Gäste frei. Können wir ihn dann nicht mehr anderweitig vergeben, behalten wir uns vor, den uns entstandenen Ausfall nach den gesetzlichen Vorschriften geltend zu machen.\n\nHast du inzwischen überwiesen, betrachte diese Nachricht bitte als erledigt. Bei Fragen erreichst du uns unter 0162 9497049 oder per Antwort auf diese Mail.\n\nViele Grüße\nDein Team von Warnow Moments';
+ return 'Hallo {{name}},\n\nwir freuen uns schon auf deine Fahrt mit unserer Aurora am {{fahrtdatum}}! Mit deiner Zusage ist sie fest gebucht, die Auftragsbestätigung {{beleg}} hast du von uns bekommen.\n\nDie Anzahlung über {{betrag}} war am {{faellig}} fällig, ist bei uns aber noch nicht eingegangen. Bitte überweise sie bis zum {{zahlungsziel}}:\n\n'+BANKTEXT+'\n\nHast du in den letzten Tagen schon überwiesen, hat sich unsere Nachricht mit deiner Zahlung überschnitten, dann ist alles gut. Bei Fragen zur Zahlung melde dich gern bei uns.\n\nViele Grüße\nDein Team von Warnow Moments';
+}
+function subjectTemplate(level){return (level==='Letzte Anzahlungserinnerung'?'Letzte Erinnerung':'Kurze Erinnerung')+': Anzahlung für deine Floßtour am {{fahrtdatum}} – {{beleg}}';}
+var INFO_TEMPLATE='Betreff: Deine Buchung am {{fahrtdatum}} – {{beleg}}\n\nHallo {{name}},\n\nda bis zum {{zahlungsziel}} keine Zahlung von dir eingegangen ist, ist der angekündigte Rücktritt vom Mietvertrag {{beleg}} wirksam geworden. Den Termin am {{fahrtdatum}} haben wir wieder freigegeben.\n\nMöchtest du trotzdem mit uns auf die Warnow, freuen wir uns über eine neue Anfrage.\n\nViele Grüße\nDein Team von Warnow Moments';
+var PH_HINT={fahrtdatum:'Das Fahrtdatum ist nicht bekannt. Bitte das Datum im Text von Hand eintragen.',faellig:'Das ursprüngliche Fälligkeitsdatum der Anzahlung fehlt. Bitte das Datum im Text von Hand eintragen.',erinnerung1:'Für diese AB ist keine erste Anzahlungserinnerung dokumentiert. Bitte das Datum der ersten Erinnerung im Text von Hand eintragen.'};
+function addDays(d,n){var t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
+function bankDaysAfter(d,n){var t=new Date(d+'T12:00:00Z');while(n>0){t.setUTCDate(t.getUTCDate()+1);var w=t.getUTCDay();if(w!==0&&w!==6)n--;}return t.toISOString().slice(0,10);}
+function daysFromTo(a,b){return Math.round((Date.parse(b+'T12:00:00Z')-Date.parse(a+'T12:00:00Z'))/864e5);}
+function depositDue(service){var t=today(),d=addDays(t,7);if(day(service)){var lim=addDays(service,-7);if(d>lim)d=lim<addDays(t,5)?addDays(t,5):lim;}return d;}
+function depositHistory(notes){return history(notes).filter(function(e){return DEP_LEVELS.indexOf(e.level)>=0});}
+function firstReminder(notes){var a=depositHistory(notes).filter(function(e){return e.level==='Anzahlungserinnerung'});return a.length?day(a[a.length-1].created_at):null;}
+function resolveText(template,draft){
+ var map={beleg:draft.document_number,betrag:money(draft.amount_cents),zahlungsziel:dateDE(draft.due_date),name:draft.customer_name||null,fahrtdatum:day(draft.service_date)?dateDE(draft.service_date):null,faellig:day(draft.original_due)?dateDE(draft.original_due):null,erinnerung1:day(draft.first_reminder)?dateDE(draft.first_reminder):null};
+ return String(template||'').replace(/\{\{([a-z0-9]+)\}\}/g,function(all,k){return Object.prototype.hasOwnProperty.call(map,k)&&map[k]!=null&&map[k]!==''?String(map[k]):all;});
+}
+function fingerprint(d){return JSON.stringify({transaction_id:d.transaction_id,document_number:d.document_number,customer_name:d.customer_name,address:d.address,postal_city:d.postal_city,amount_cents:d.amount_cents,level:d.level,due_date:d.due_date,text:d.text,internal_note:d.internal_note,kind:d.kind,subject:d.subject});}
 function validate(d,allowPast){
  if(!d.transaction_id||!d.document_number||!d.customer_name)throw Error('Empfänger oder Belegzuordnung fehlt.');
  if(!Number.isSafeInteger(d.amount_cents)||d.amount_cents<=0)throw Error('Kein positiver offener Betrag vorhanden.');
  if(LEVELS.indexOf(d.level)<0)throw Error('Ungültige Mahnstufe.');
+ if(DEP_LEVELS.indexOf(d.level)>=0&&d.kind!=='deposit')throw Error('Anzahlungserinnerungen sind nur für offene Anzahlungen (AB ohne Rechnung, Fahrt in der Zukunft) möglich.');
+ if(d.kind==='deposit'&&DEP_LEVELS.indexOf(d.level)<0)throw Error('Für eine offene Anzahlung bitte „Anzahlungserinnerung“ oder „Letzte Anzahlungserinnerung“ wählen.');
  if(!day(d.due_date))throw Error('Bitte ein gültiges Zahlungsziel auswählen.');
  if(!allowPast&&d.due_date<=today())throw Error('Das neue Zahlungsziel muss in der Zukunft liegen.');
  if(!String(d.text||'').trim())throw Error('Der Schreibenstext ist leer.');
+ var ph=String(d.text||'').match(/\{\{([a-z0-9]+)\}\}/i)||String(d.subject||'').match(/\{\{([a-z0-9]+)\}\}/i);
+ if(ph)throw Error(PH_HINT[ph[1]]||('Der Platzhalter '+ph[0]+' konnte nicht gefüllt werden. Bitte die Angabe im Text von Hand eintragen.'));
  if(String(d.text).length>16000||String(d.internal_note||'').length>4000)throw Error('Text oder Notiz ist zu lang.');
  return d;
 }
@@ -11037,8 +11062,9 @@ async function persist(client,draft,record,approve){
  if(recon.error)throw Error(recon.error.message);var v=recon.data;
  if(!v)throw Error('Zentraler Zahlungsstand ist nicht lesbar.');
  if(v.central_cash_flow_direction==='out'||['eingangsrechnung','ausgabe'].indexOf(current.source_type)>=0)throw Error('Keine Kundenforderung.');
- var open=cents(v.central_open_amount);
- if(open!==draft.amount_cents||open<=0)throw Error('Der offene Betrag hat sich geändert. Bitte die Forderungen neu laden und das Schreiben erneut öffnen.');
+ var open=draft.kind==='deposit'?Math.max(0,cents(v.deposit_amount)-cents(v.central_paid_amount)):cents(v.central_open_amount);
+ if(draft.kind==='deposit'&&String(current.invoice_number||'').trim())throw Error('Zu dieser AB gibt es inzwischen eine Rechnung. Bitte die Forderungen neu laden.');
+ if(open!==draft.amount_cents||open<=0)throw Error(draft.kind==='deposit'?'Die offene Anzahlung hat sich geändert (z. B. ist eine Zahlung eingegangen). Bitte die Forderungen neu laden und das Schreiben erneut öffnen.':'Der offene Betrag hat sich geändert. Bitte die Forderungen neu laden und das Schreiben erneut öffnen.');
  if((current.invoice_number||current.ab_number)!==draft.document_number)throw Error('Die Belegzuordnung hat sich geändert. Bitte neu laden.');
  if(!await approve(record))return null;
  var oldNotes=current.notes==null?null:String(current.notes),newNotes=append(oldNotes,record);
@@ -11070,26 +11096,40 @@ function renderLetter(d){
   +ua+'<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet"><style>'+css+'</style></head><body>'
   +'<header class="kopf"><img class="logo" src="https://warnowmoments.github.io/wm-admin-portal/Logo.png" alt="Warnow Moments"><div class="firma"><strong>CJ WARNOW MOMENTS UG (haftungsbeschränkt)</strong><br>Am Strande 18<br>18055 Rostock<br>Tel: 0162 94 97 049<br>E-Mail: kontakt@warnowmoments.de</div></header>'
   +'<div class="head"><div class="adresse"><div class="absender">CJ Warnow Moments UG (haftungsbeschränkt) · Am Strande 18 · 18055 Rostock</div><strong>'+esc(d.customer_name)+'</strong><br>'+esc(d.address||'')+'<br>'+esc(d.postal_city||'')+'</div>'
-  +'<div class="meta"><p><b>Beleg:</b><span>'+esc(d.document_number)+'</span></p><p><b>Datum:</b><span>'+esc(dateDE(d.created_at||today()))+'</span></p><p><b>Offener Betrag:</b><span>'+esc(money(d.amount_cents))+'</span></p><p><b>Neues Zahlungsziel:</b><span>'+esc(dateDE(d.due_date))+'</span></p></div></div>'
+  +'<div class="meta">'+metaHTML(d)+'</div></div>'
   +'<h1>'+esc(d.level)+'</h1><div class="text">'+esc(d.text)+'</div>'
-  +'<div class="zahlung"><h3>Bankverbindung</h3>Kontoinhaber: CJ WARNOW MOMENTS UG (haftungsbeschränkt)<br>IBAN: DE90 1001 0123 4116 6166 50<br>BIC: QNTODEB2XXX · Bank: Olinda Zweigniederlassung Deutschland<br>Verwendungszweck: '+esc(d.document_number)+'</div>'
+  +(d.kind==='deposit'&&/DE90\s*1001/.test(String(d.text||''))?'':'<div class="zahlung"><h3>Bankverbindung</h3>Kontoinhaber: CJ WARNOW MOMENTS UG (haftungsbeschränkt)<br>IBAN: DE90 1001 0123 4116 6166 50<br>BIC: QNTODEB2XXX · Bank: Olinda Zweigniederlassung Deutschland<br>Verwendungszweck: '+esc(d.document_number)+'</div>')
   +'<div class="fuss">'+F1+'<br>'+F2+'</div><button onclick="window.print()">Drucken / als PDF speichern</button></body></html>';
 }
 function field(id){return document.getElementById('wmr60-'+id);}
 function message(text){var e=field('status');if(e)e.textContent=text;}
 function client(){return typeof sb!=='undefined'?sb:root.sb;}
 function getRow(id){if(typeof allRows!=='undefined')return allRows.find(function(x){return String(x.id)===String(id)});return null;}
+function docContent(cache,num){if(!cache||!num)return {};var w=(cache.docs||[]).find(function(x){return x.number===num});if(!w)return {};try{return typeof w.content==='string'?JSON.parse(w.content):(w.content||{});}catch(e){return {};}}
 function infoFrom(row){
  var ct=row,cache=root.WMGF57&&root.WMGF57.cache?root.WMGF57.cache():null;
  if(cache)ct=(cache.ct||[]).find(function(t){return String(t.id)===String(row.id)})||row;
- var num=row.invoice_number||row.ab_number||'',w=cache&&(cache.docs||[]).find(function(w){return w.number===num}),c={};try{c=w?(typeof w.content==='string'?JSON.parse(w.content):w.content||{}):{};}catch(ignore){}
- return {id:String(row.id),document_number:num,customer_name:row.customer_name||ct.customer_name||c.kunde?.name||'',address:ct.address||c.kunde?.adresse||'',postal_city:[ct.postal_code||c.kunde?.plz||'',ct.city||c.kunde?.ort||''].filter(Boolean).join(' '),amount_cents:cents(row.central_open_amount!=null?row.central_open_amount:row.open_amount),notes:ct.notes||row.notes||'',original_due:row.invoice_due||row.deposit_due||null};
+ var num=row.invoice_number||row.ab_number||'',c=docContent(cache,num),k=c.kunde||{},ko=docContent(cache,String(row.offer_number||ct.offer_number||'').trim()).kunde||{};
+ var info={id:String(row.id),document_number:num,customer_name:row.customer_name||ct.customer_name||k.name||'',address:ct.address||k.adresse||ko.adresse||'',postal_city:[ct.postal_code||k.plz||ko.plz||'',ct.city||k.ort||ko.ort||''].filter(Boolean).join(' '),amount_cents:cents(row.central_open_amount!=null?row.central_open_amount:row.open_amount),notes:ct.notes||row.notes||'',original_due:row.invoice_due||row.deposit_due||null};
+ var inv=String(row.invoice_number||ct.invoice_number||'').trim(),ab=String(row.ab_number||ct.ab_number||'').trim();
+ if(!inv&&ab){
+  var rec=(cache&&(cache.recon||[]).find(function(v){return String(v.commercial_transaction_id)===String(row.id)}))||row;
+  var depAmt=rec.deposit_amount!=null?rec.deposit_amount:(row.deposit_amount!=null?row.deposit_amount:ct.deposit_amount);
+  var paidAmt=rec.central_paid_amount!=null?rec.central_paid_amount:row.central_paid_amount;
+  var short=Math.max(0,cents(depAmt)-cents(paidAmt));
+  var sv=null;try{sv=root.WMGF57&&root.WMGF57.service?root.WMGF57.service(row):null;}catch(e){}
+  var service=(sv&&day(sv.date))||day(row.service_date)||day(ct.service_date)||day(c.leistungsdatum)||null;
+  if(short>0&&(!service||service>today())){info.kind='deposit';info.amount_cents=short;info.service_date=service;info.original_due=day(rec.deposit_due||row.deposit_due||ct.deposit_due)||null;}
+ }
+ return info;
 }
 function lock(value){busy=value;var m=field('modal');if(m)m.querySelectorAll('button').forEach(function(b){b.disabled=value});}
 function formDraft(){
  if(!state)throw Error('Kein Vorgang ausgewählt.');
  var d={transaction_id:state.info.id,document_number:state.info.document_number,customer_name:field('name').value.trim(),address:field('address').value.trim(),postal_city:field('city').value.trim(),amount_cents:state.info.amount_cents,level:field('level').value,due_date:field('due').value,internal_note:field('note').value.trim()};
+ if(state.info.kind==='deposit'){d.kind='deposit';d.service_date=state.info.service_date||null;d.original_due=state.info.original_due||null;d.first_reminder=firstReminder(state.info.notes);}
  d.text=resolveText(field('text').value,d);
+ if(d.kind==='deposit'){var s=field('subject');d.subject=resolveText(s?s.value:'',d).trim();}
  return d;
 }
 function printRecord(d){
@@ -11107,12 +11147,13 @@ async function save(){
   var d=validate(formDraft(),false),fp=fingerprint(d);
   if(state.saved&&fp===state.savedFingerprint){message('Dieses Schreiben ist bereits als erstellt dokumentiert. Keine zweite Speicherung.');return;}
   if(state.pending&&fp!==state.pendingFingerprint)throw Error('Ein Speicherversuch ist noch unbestätigt. Bitte die Angaben unverändert lassen und erneut speichern.');
+  if(d.kind==='deposit'&&!state.pending){var fin=depositHistory(state.info.notes).filter(function(e){return e.level==='Letzte Anzahlungserinnerung'}).pop();if(fin&&!root.confirm('Für diese AB ist bereits eine letzte Anzahlungserinnerung dokumentiert (erstellt am '+dateDE(fin.created_at)+', Frist '+dateDE(fin.due_date)+'). Vorgesehen sind höchstens zwei Erinnerungen.\n\nTrotzdem ein weiteres Schreiben dokumentieren?')){message('Nicht gespeichert.');return;}}
   lock(true);var c=client();if(!c)throw Error('Supabase ist nicht bereit.');
   if(!state.pending){
    var auth=await c.auth.getUser();if(auth.error||!auth.data?.user)throw Error('Bitte erneut im AdminTool anmelden.');
    state.pending=Object.assign({},d,{version:1,request_id:crypto.randomUUID(),created_at:new Date().toISOString(),status:'created_not_sent',created_by:auth.data.user.id,created_by_email:auth.data.user.email||'',original_due:state.info.original_due});state.pendingFingerprint=fp;
   }
-  var result=await persist(c,d,state.pending,function(entry){return Promise.resolve(root.confirm('Schreiben als erstellt dokumentieren?\n\nEmpfänger: '+entry.customer_name+'\nBeleg: '+entry.document_number+'\nOffener Betrag: '+money(entry.amount_cents)+'\nStufe: '+entry.level+'\nNeues Zahlungsziel: '+dateDE(entry.due_date)+'\n\nVollständiger Schreibenstext:\n'+entry.text+'\n\nInterne Notiz: '+(entry.internal_note||'–')+'\n\nEs wird kein Versand dokumentiert. Rechnungsfälligkeit, Zahlungsstand und Bankzuordnungen bleiben unverändert.'));});
+  var result=await persist(c,d,state.pending,function(entry){return Promise.resolve(root.confirm(confirmText(entry)));});
   if(!result){state.pending=null;state.pendingFingerprint=null;message('Nicht gespeichert.');return;}
   state.saved=result.record;state.savedFingerprint=fp;state.pending=null;state.pendingFingerprint=null;state.info.notes=result.row.notes;
   if(typeof allRows!=='undefined'){var row=getRow(state.info.id);if(row)row.notes=result.row.notes;}
@@ -11127,21 +11168,71 @@ function savedPreview(){
   validate(e,true);printRecord(e);message('Gespeichertes Schreiben vom '+dateDE(e.created_at)+' unverändert geöffnet. Kein neuer Erstellungsnachweis und kein Versand.');
  }catch(e){message(e.message);}
 }
+function metaHTML(d){
+ if(d.kind==='deposit')return '<p><b>Auftragsbestätigung:</b><span>'+esc(d.document_number)+'</span></p><p><b>Datum:</b><span>'+esc(dateDE(d.created_at||today()))+'</span></p>'+(day(d.service_date)?'<p><b>Fahrt am:</b><span>'+esc(dateDE(d.service_date))+'</span></p>':'')+'<p><b>Offene Anzahlung:</b><span>'+esc(money(d.amount_cents))+'</span></p><p><b>Zahlungsfrist:</b><span>'+esc(dateDE(d.due_date))+'</span></p>';
+ return '<p><b>Beleg:</b><span>'+esc(d.document_number)+'</span></p><p><b>Datum:</b><span>'+esc(dateDE(d.created_at||today()))+'</span></p><p><b>Offener Betrag:</b><span>'+esc(money(d.amount_cents))+'</span></p><p><b>Neues Zahlungsziel:</b><span>'+esc(dateDE(d.due_date))+'</span></p>';
+}
+function confirmText(e){var dep=e.kind==='deposit';return 'Schreiben als erstellt dokumentieren?\n\nEmpfänger: '+e.customer_name+'\n'+(dep?'Auftragsbestätigung: ':'Beleg: ')+e.document_number+'\n'+(dep?'Offene Anzahlung: ':'Offener Betrag: ')+money(e.amount_cents)+'\nStufe: '+e.level+'\n'+(dep?'Zahlungsfrist: ':'Neues Zahlungsziel: ')+dateDE(e.due_date)+(dep&&e.subject?'\nBetreff: '+e.subject:'')+'\n\nVollständiger Schreibenstext:\n'+e.text+'\n\nInterne Notiz: '+(e.internal_note||'–')+'\n\nEs wird kein Versand dokumentiert. '+(dep?'Anzahlungsfälligkeit':'Rechnungsfälligkeit')+', Zahlungsstand und Bankzuordnungen bleiben unverändert.';}
+function copyText(t,ok){
+ function fallback(){var a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();var r=false;try{r=document.execCommand('copy');}catch(e){}a.remove();message(r?ok:'Kopieren war nicht möglich. Bitte den Text im Feld markieren und von Hand kopieren.');}
+ try{if(root.navigator&&navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){message(ok)},fallback);return;}}catch(e){}
+ fallback();
+}
+function copyMail(){
+ try{var d=formDraft(),same=state.saved&&fingerprint(d)===state.savedFingerprint;validate(d,!!same);
+  copyText('Betreff: '+d.subject+'\n\n'+d.text,'E-Mail-Text mit Betreff kopiert. Darunter wie gewohnt deine Signatur mit den Pflichtangaben. Kopieren dokumentiert nichts, dafür „Als erstellt dokumentieren“ verwenden.');
+ }catch(e){message(e.message);}
+}
+function copyInfo(){
+ try{var dh=depositHistory(state.info.notes),fin=dh.length?dh[dh.length-1]:null;
+  if(!fin||fin.level!=='Letzte Anzahlungserinnerung')throw Error('Die Info-Mail gibt es erst, wenn eine letzte Anzahlungserinnerung dokumentiert ist und deren Frist abgelaufen ist.');
+  var chk=bankDaysAfter(day(fin.due_date),2),t=resolveText(INFO_TEMPLATE,{document_number:state.info.document_number,amount_cents:state.info.amount_cents,due_date:fin.due_date,customer_name:field('name').value.trim(),service_date:state.info.service_date});
+  var ph=t.match(/\{\{([a-z0-9]+)\}\}/i);if(ph)throw Error(PH_HINT[ph[1]]||('Der Platzhalter '+ph[0]+' konnte nicht gefüllt werden.'));
+  if(chk>today()&&!root.confirm('Die Frist ('+dateDE(fin.due_date)+') ist noch nicht lange genug vorbei. Zahlungen können bis '+dateDE(chk)+' eingehen. Info-Mail trotzdem kopieren?'))return;
+  copyText(t,'Info-Mail kopiert. Vorher bitte das Konto prüfen und den Termin im AdminTool freigeben.');
+ }catch(e){message(e.message);}
+}
+function depositStatus(){
+ var info=state.info,dh=depositHistory(info.notes),lastDep=dh.length?dh[dh.length-1]:null,msgs=[];
+ msgs.push(lastDep?lastDep.level+' bereits erstellt am '+dateDE(lastDep.created_at)+' · Frist '+dateDE(lastDep.due_date)+'. Versand nicht dokumentiert.':'Noch keine Anzahlungserinnerung für diese AB dokumentiert.');
+ if(lastDep&&lastDep.level==='Letzte Anzahlungserinnerung'){var chk=bankDaysAfter(day(lastDep.due_date),2);msgs.push(chk<=today()?'Die Frist ist abgelaufen. Bitte das Konto prüfen. Ist nichts eingegangen: Termin im AdminTool freigeben und die Info-Mail schicken („Info-Mail Rücktritt kopieren“). Eine weitere Erinnerung ist nicht vorgesehen.':'Eine weitere Erinnerung ist nicht vorgesehen. Ab '+dateDE(chk)+' (Fristende + 2 Bankarbeitstage) das Konto prüfen und bei fehlender Zahlung den Termin freigeben.');}
+ var due=field('due')?field('due').value:'';
+ if(day(due)){if(daysFromTo(today(),due)<5)msgs.push('Hinweis: Die Frist ist kürzer als 5 Tage. Für eine Überweisung sind mindestens 5 Tage sinnvoll.');if(day(info.service_date)&&daysFromTo(due,info.service_date)<7)msgs.push('Hinweis: Die Frist endet weniger als 7 Tage vor der Fahrt am '+dateDE(info.service_date)+'. Bei so wenig Vorlauf lieber anrufen.');}
+ return msgs.join('\n');
+}
 function open(id){
  var row=getRow(id);if(!row){root.alert('Vorgang nicht geladen. Bitte zuerst die Forderungen aktualisieren.');return;}
  if(busy)return;
  if(state&&state.pending){root.alert('Bitte zuerst den unbestätigten Speicherversuch abschließen.');return;}
  var old=field('modal');if(old)old.remove();
  ['mahnungModal','mahnformularModal'].forEach(function(id){var e=document.getElementById(id);if(e)e.style.display='none';});
- var info=infoFrom(row),last=latest(info.notes,row);state={info:info,saved:null,savedFingerprint:null,pending:null,pendingFingerprint:null};
+ var info=infoFrom(row),dep=info.kind==='deposit',last=latest(info.notes,row);state={info:info,saved:null,savedFingerprint:null,pending:null,pendingFingerprint:null};
+ var levels=dep?DEP_LEVELS:INV_LEVELS;
  var m=document.createElement('div');m.id='wmr60-modal';m.className='modal';m.style.display='flex';
- m.innerHTML='<div class="modal-box" style="width:min(850px,94vw);max-height:90vh;overflow:auto"><h2 style="margin-top:0">Zahlungserinnerung / Mahnung</h2><p>Beleg <b>'+esc(info.document_number)+'</b> · offener Betrag <b>'+esc(money(info.amount_cents))+'</b> · ursprüngliche Fälligkeit '+esc(dateDE(info.original_due))+'</p><div class="grid-3"><div class="field"><label>Empfänger</label><input id="wmr60-name" value="'+esc(info.customer_name)+'"></div><div class="field"><label>Straße / Anschrift</label><input id="wmr60-address" value="'+esc(info.address)+'"></div><div class="field"><label>PLZ / Ort</label><input id="wmr60-city" value="'+esc(info.postal_city)+'"></div></div><div class="grid-2"><div class="field"><label>Art des Schreibens</label><select id="wmr60-level">'+LEVELS.map(function(x){return '<option>'+esc(x)+'</option>'}).join('')+'</select></div><div class="field"><label>Neues Zahlungsziel (getrennt von Rechnungsfälligkeit)</label><input id="wmr60-due" type="date"></div></div><div class="field"><label>Schreibenstext</label><textarea id="wmr60-text" rows="11"></textarea><div class="muted">{{beleg}}, {{betrag}} und {{zahlungsziel}} werden in der Druckansicht automatisch eingesetzt. Das ausgewählte Zahlungsziel gilt auch im Standardtext.</div></div><div class="field"><label>Interne Notiz (wird nicht gedruckt)</label><textarea id="wmr60-note" rows="2"></textarea></div><p id="wmr60-status" role="status" style="white-space:pre-wrap;background:#f1f5f9;padding:10px;border-radius:8px"></p><p class="muted">Vorschau/PDF versendet nichts und speichert keinen Nachweis. „Als erstellt dokumentieren“ speichert einen ergänzenden Eintrag in den bestehenden Vorgangsnotizen. Die Versandbestätigung erfolgt damit nicht.</p><div class="modal-actions"><button type="button" class="btn btn-secondary" id="wmr60-close">Schließen</button><button type="button" class="btn btn-secondary" id="wmr60-last">Letztes gespeichertes Schreiben</button><button type="button" class="btn btn-success" id="wmr60-print">Vorschau / PDF / Drucken</button><button type="button" class="btn btn-primary" id="wmr60-save">Als erstellt dokumentieren</button></div></div>';
- document.body.appendChild(m);field('due').value=nextDue();field('text').value=defaultTemplate();field('level').value=last?last.level:'Zahlungserinnerung';
+ var head=dep?'<p>Auftragsbestätigung <b>'+esc(info.document_number)+'</b> · offene Anzahlung <b>'+esc(money(info.amount_cents))+'</b> · fällig seit '+esc(dateDE(info.original_due))+' · Fahrt am <b>'+esc(dateDE(info.service_date))+'</b></p>':'<p>Beleg <b>'+esc(info.document_number)+'</b> · offener Betrag <b>'+esc(money(info.amount_cents))+'</b> · ursprüngliche Fälligkeit '+esc(dateDE(info.original_due))+'</p>';
+ m.innerHTML='<div class="modal-box" style="width:min(850px,94vw);max-height:90vh;overflow:auto"><h2 style="margin-top:0">'+(dep?'Anzahlungserinnerung':'Zahlungserinnerung / Mahnung')+'</h2>'+head
+  +'<div class="grid-3"><div class="field"><label>Empfänger</label><input id="wmr60-name" value="'+esc(info.customer_name)+'"></div><div class="field"><label>Straße / Anschrift</label><input id="wmr60-address" value="'+esc(info.address)+'"></div><div class="field"><label>PLZ / Ort</label><input id="wmr60-city" value="'+esc(info.postal_city)+'"></div></div>'
+  +'<div class="grid-2"><div class="field"><label>Art des Schreibens</label><select id="wmr60-level">'+levels.map(function(x){return '<option>'+esc(x)+'</option>'}).join('')+'</select></div><div class="field"><label>'+(dep?'Zahlungsfrist (Standard 7 Tage, mindestens 5)':'Neues Zahlungsziel (getrennt von Rechnungsfälligkeit)')+'</label><input id="wmr60-due" type="date"></div></div>'
+  +(dep?'<div class="field"><label>Betreff (für die E-Mail)</label><input id="wmr60-subject"></div>':'')
+  +'<div class="field"><label>Schreibenstext</label><textarea id="wmr60-text" rows="'+(dep?16:11)+'"></textarea><div class="muted">'+(dep?'{{name}}, {{beleg}}, {{betrag}}, {{fahrtdatum}}, {{faellig}}, {{erinnerung1}} und {{zahlungsziel}} werden automatisch eingesetzt. Die gewählte Zahlungsfrist gilt auch im Text.':'{{beleg}}, {{betrag}} und {{zahlungsziel}} werden in der Druckansicht automatisch eingesetzt. Das ausgewählte Zahlungsziel gilt auch im Standardtext.')+'</div></div>'
+  +'<div class="field"><label>Interne Notiz (wird nicht gedruckt)</label><textarea id="wmr60-note" rows="2"></textarea></div><p id="wmr60-status" role="status" style="white-space:pre-wrap;background:#f1f5f9;padding:10px;border-radius:8px"></p>'
+  +'<p class="muted">'+(dep?'Vorschau/PDF und Kopieren versenden nichts und speichern keinen Nachweis. „Als erstellt dokumentieren“ speichert die Erinnerung in den Vorgangsnotizen. Die Mail verschickst du selbst.':'Vorschau/PDF versendet nichts und speichert keinen Nachweis. „Als erstellt dokumentieren“ speichert einen ergänzenden Eintrag in den bestehenden Vorgangsnotizen. Die Versandbestätigung erfolgt damit nicht.')+'</p>'
+  +'<div class="modal-actions"><button type="button" class="btn btn-secondary" id="wmr60-close">Schließen</button><button type="button" class="btn btn-secondary" id="wmr60-last">Letztes gespeichertes Schreiben</button>'+(dep?'<button type="button" class="btn btn-secondary" id="wmr60-info">Info-Mail Rücktritt kopieren</button><button type="button" class="btn btn-secondary" id="wmr60-copy">E-Mail-Text kopieren</button>':'')+'<button type="button" class="btn btn-success" id="wmr60-print">Vorschau / PDF / Drucken</button><button type="button" class="btn btn-primary" id="wmr60-save">Als erstellt dokumentieren</button></div></div>';
+ document.body.appendChild(m);
+ var level;
+ if(dep){level=depositHistory(info.notes).length?'Letzte Anzahlungserinnerung':'Anzahlungserinnerung';field('due').value=depositDue(info.service_date);field('text').value=depositTemplate(level);field('subject').value=subjectTemplate(level);}
+ else{level=last&&INV_LEVELS.indexOf(last.level)>=0?last.level:'Zahlungserinnerung';field('due').value=nextDue();field('text').value=defaultTemplate();}
+ field('level').value=level;state.level=level;
  field('last').disabled=!(last&&last.version===1&&last.text);
  field('close').onclick=close;field('print').onclick=preview;field('save').onclick=save;field('last').onclick=savedPreview;
- message(last?last.level+' bereits erstellt am '+dateDE(last.created_at)+' · Zahlungsziel '+dateDE(last.due_date)+'. Versand nicht dokumentiert.':'Noch kein Erstellungsnachweis für diesen Vorgang gefunden.');
+ if(dep){
+  field('copy').onclick=copyMail;field('info').onclick=copyInfo;
+  field('level').onchange=function(){var nl=field('level').value,prev=state.level;if(field('text').value===depositTemplate(prev)||root.confirm('Text und Betreff durch die Vorlage für „'+nl+'“ ersetzen? Eigene Änderungen gehen dabei verloren.')){field('text').value=depositTemplate(nl);field('subject').value=subjectTemplate(nl);}state.level=nl;};
+  field('due').onchange=function(){message(depositStatus());};
+  message(depositStatus());
+ }else message(last?last.level+' bereits erstellt am '+dateDE(last.created_at)+' · Zahlungsziel '+dateDE(last.due_date)+'. Versand nicht dokumentiert.':'Noch kein Erstellungsnachweis für diesen Vorgang gefunden.');
 }
-var api={history:history,latest:latest,defaultTemplate:defaultTemplate,resolveText:resolveText,fingerprint:fingerprint,validate:validate,append:append,persist:persist,renderLetter:renderLetter,nextDue:nextDue,open:open,save:save,preview:preview};
+var api={history:history,latest:latest,defaultTemplate:defaultTemplate,resolveText:resolveText,fingerprint:fingerprint,validate:validate,append:append,persist:persist,renderLetter:renderLetter,nextDue:nextDue,open:open,save:save,preview:preview,depositTemplate:depositTemplate,subjectTemplate:subjectTemplate,infoFrom:infoFrom,bankDaysAfter:bankDaysAfter,depositDue:depositDue,INFO_TEMPLATE:INFO_TEMPLATE};
 root.WMREMINDER60=api;
 root.openMahnung=open;root.openMahnungForm=open;root.openMahnformular=open;root.openMahnformularFromRow=function(id){if(!state||state.info.id!==String(id))open(id);else preview();};
 root.printMahnformular=preview;root.saveMahnung=save;root.closeMahnung=close;root.closeMahnformular=close;
@@ -11220,7 +11311,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;
 <script id="wm-fibu-70">
 (function(root){
 'use strict';
-var VERSION='14.0';
+var VERSION='14.5';
 var BUCKET={operating_cost:'op',personnel:'op',investment:'inv',financing:'fin',financial_expense:'fin',neutral:'fin',tax:'tax',revenue_reduction:'revenue',clarification:'clarify'};
 var BELEGARTEN=[['eingangsrechnung','Eingangsrechnung'],['kassenbon','Kassenbon / Quittung'],['kontoauszug','Kontoauszug / Bankbeleg'],['lohnjournal','Lohnjournal (Lexware)'],['steuerbescheid','Steuerbescheid'],['vertrag','Vertrag'],['ausgangsrechnung','Ausgangsrechnung'],['sonstiges','Sonstiges']];
 var ENTSCHEIDUNG={'0_korrekt':'0 % korrekt (keine Vorsteuer)','19':'19 % Vorsteuer','7':'7 % Vorsteuer','reverse_charge':'Reverse-Charge (§ 13b, Leistung z. B. Meta)','ig_erwerb':'EU-Erwerb (Ware aus EU-Land, 19 % USt und 19 % Vorsteuer)','gemischt':'gemischt (Vorsteuerbetrag)'};
@@ -11325,7 +11416,7 @@ function open(button,view){
  state.view=view||state.view||'uebersicht';
  render();
 }
-var VIEWS=[['uebersicht','Übersicht'],['journal','Buchungsjournal'],['fehlend','Belege fehlen'],['archiv','Belegarchiv'],['vorsteuer','Vorsteuer prüfen'],['dubletten','Doppelte prüfen'],['klaerfaelle','Klärfälle'],['konten','Kontenplan'],['regeln','Regeln & Stammdaten']];
+var VIEWS=[['uebersicht','Übersicht'],['journal','Buchungsjournal'],['ust','USt-Voranmeldung'],['fehlend','Belege fehlen'],['archiv','Belegarchiv'],['vorsteuer','Vorsteuer prüfen'],['dubletten','Doppelte prüfen'],['klaerfaelle','Klärfälle'],['konten','Kontenplan'],['regeln','Regeln & Stammdaten']];
 function frame(inner,msg){
  return '<section class="s9" id="wmFibu61"><h2>Buchhaltung</h2><p class="s9p">Belege, Prüflisten und Kontenplan (SKR03) für Jahresabschluss und DATEV-Export.</p>'+
   '<div class="fb-nav">'+VIEWS.map(function(v){return '<button type="button" data-fbview="'+v[0]+'" class="'+(state.view===v[0]?'on':'')+'">'+esc(v[1])+'</button>'}).join('')+'</div>'+
@@ -11339,14 +11430,17 @@ var lastMsg=null;
 function say(text,err){lastMsg={text:text,err:!!err}}
 async function render(){
  hideOthers();
+ var seq=state.renderSeq=(state.renderSeq||0)+1;
  var g=host();g.innerHTML=frame('<div class="empty">Lade …</div>');wire();
  var msg=lastMsg;lastMsg=null;
  try{
   if(!state.catsLoaded){patchWMCAT();await loadCategories().catch(function(){})}
   var html=await VIEW_RENDER[state.view]();
+  if(seq!==state.renderSeq)return; // inzwischen andere Ansicht gewählt
   g.innerHTML=frame(html,msg);wire();
   if(VIEW_WIRE[state.view])VIEW_WIRE[state.view]();
  }catch(e){
+  if(seq!==state.renderSeq)return;
   g.innerHTML=frame('<div class="empty">Konnte nicht geladen werden: '+esc(e.message||e)+'<br><span class="fb-muted">Ist Skript 6 in Supabase ausgeführt und bist du als Admin angemeldet?</span></div>',msg);wire();
  }
 }
@@ -11599,7 +11693,7 @@ VIEW_RENDER.uebersicht=async function(){
   (jm?card('Buchungsjournal','Monat '+monatText(jm),'','als Nächstes buchen und festschreiben'):'')+
   card('DATEV-Beraternummer',bn?esc(bn):'fehlt',bn?'green':'amber',bn?'':'vor dem ersten Export eintragen')+
   card('Mandantennummer',esc((ein.filter(function(x){return x.schluessel==='datev_mandantennummer'})[0]||{}).wert||'–'),'','Steuerberatungsvertrag')+
-  card('USt-Voranmeldung',esc((ein.filter(function(x){return x.schluessel==='ust_voranmeldung'})[0]||{}).wert||'noch klären'),'amber','Rhythmus mit Steuerberater klären')+
+  (function(){var w=(ein.filter(function(x){return x.schluessel==='ust_voranmeldung'})[0]||{}).wert;return card('USt-Voranmeldung',esc(w||'Rhythmus fehlt'),w?'':'amber',w?'Zahlen und Abgabe unter „USt-Voranmeldung“':'laut Finanzamt unter „Regeln & Stammdaten“ eintragen')})()+
   '</div><div class="note"><b>So geht’s:</b> 1. Unter „Belege fehlen“ zu jeder Ausgabe den Beleg hochladen (PDF oder Foto) und den Betrag laut Beleg eintragen. 2. Unter „Vorsteuer prüfen“ die Belege mit 0 % USt durchsehen. 3. Unter „Klärfälle“ die Kategorie wählen (Rechnungen dort, Zahlungen im Tab GuV). Belege werden nie gelöscht; falsche Dateien als „ungültig“ markieren.</div>';
 };
 
@@ -12590,7 +12684,7 @@ VIEW_RENDER.konten=async function(){
 VIEW_RENDER.regeln=async function(){
  var r=await Promise.all([must(client().from('fibu_buchungsregeln').select('*').order('sort_order')),einstellungen(),must(client().from('fibu_steuerschluessel').select('*').order('bu')).catch(function(){return []})]);
  var regeln=r[0]||[],ein=r[1]||[],bus=r[2]||[];
- var editable={datev_beraternummer:1,ust_voranmeldung:1};
+ var editable={datev_beraternummer:1,ust_voranmeldung:1,versteuerung:1};
  return '<h3>Stammdaten</h3><div class="table-wrap" style="overflow:auto"><table class="s9table"><tr><th>Angabe</th><th>Wert</th><th>Zuletzt geändert</th><th></th></tr>'+
   ein.map(function(x){return '<tr><td>'+esc(x.beschreibung)+'</td><td><b>'+(x.wert?esc(x.wert):'<span class="fb-warn">fehlt</span>')+'</b></td><td class="fb-muted">'+dateDE(x.geaendert_am)+'</td><td>'+(editable[x.schluessel]?'<button type="button" class="mini edit" data-fbset="'+esc(x.schluessel)+'">Eintragen</button>':'')+'</td></tr>'}).join('')+'</table></div>'+
   '<h3 style="margin-top:20px">Buchungsregeln (mit dem Steuerberater abgestimmt)</h3><div class="table-wrap" style="overflow:auto"><table class="s9table"><tr><th>Vorgang</th><th>Soll</th><th>Haben</th><th>Steuer</th><th>Zeitpunkt</th><th>Status</th></tr>'+
@@ -12599,11 +12693,238 @@ VIEW_RENDER.regeln=async function(){
 };
 VIEW_WIRE.regeln=function(){
  host().querySelectorAll('[data-fbset]').forEach(function(b){b.onclick=function(){
-  var key=b.dataset.fbset,label=key==='datev_beraternummer'?'DATEV-Beraternummer der Kanzlei (nur Ziffern):':'Rhythmus der USt-Voranmeldung (z. B. „vierteljährlich“):';
+  var key=b.dataset.fbset,label=key==='versteuerung'?'Versteuerung der Umsatzsteuer laut Finanzamt: „soll“ oder „ist“':key==='datev_beraternummer'?'DATEV-Beraternummer der Kanzlei (nur Ziffern):':'Rhythmus der USt-Voranmeldung laut Finanzamt („monatlich“ oder „vierteljährlich“, ggf. „mit Dauerfristverlängerung“):';
   var v=prompt(label);if(v===null)return;v=v.trim();
   if(key==='datev_beraternummer'&&v&&!/^\d{4,7}$/.test(v))return alert('Die Beraternummer besteht aus 4 bis 7 Ziffern.');
+  if(key==='versteuerung'){v=v.toLowerCase();if(v!=='soll'&&v!=='ist')return alert('Bitte „soll“ oder „ist“ eintragen.');state.ustM=null}
   runAction(function(){return must(client().from('fibu_einstellungen').update({wert:v||null}).eq('schluessel',key))},'Gespeichert.');
  }});
+};
+
+/* ---------- 14.2: Umsatzsteuer-Voranmeldung aus dem Buchungsjournal (Skript 65) ---------- */
+var UST_KZ=[
+ ['81','Steuerpflichtige Umsätze zum Steuersatz von 19 % (Bemessungsgrundlage, volle Euro – die Steuer rechnet ELSTER)','basis',13,'Steuerpflichtige Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben'],
+ ['86','Steuerpflichtige Umsätze zum Steuersatz von 7 % (Bemessungsgrundlage, volle Euro – die Steuer rechnet ELSTER)','basis',14,'Steuerpflichtige Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben'],
+ ['89','Steuerpflichtige innergemeinschaftliche Erwerbe 19 % (Bemessungsgrundlage, volle Euro – die Steuer rechnet ELSTER)','basis',25,'Innergemeinschaftliche Erwerbe'],
+ ['93','Steuerpflichtige innergemeinschaftliche Erwerbe 7 % (Bemessungsgrundlage, volle Euro)','basis',26,'Innergemeinschaftliche Erwerbe'],
+ ['46','Sonstige Leistungen eines EU-Unternehmers nach § 13b Abs. 1 UStG (Bemessungsgrundlage, volle Euro)','basis',30,'Leistungsempfänger als Steuerschuldner (§ 13b UStG)'],
+ ['47','Steuer zu Kz 46 (gleiche Zeile, rechte Spalte)','steuer',30,'Leistungsempfänger als Steuerschuldner (§ 13b UStG)'],
+ ['66','Vorsteuerbeträge aus Rechnungen von anderen Unternehmern','steuer',38,'Abziehbare Vorsteuerbeträge'],
+ ['61','Vorsteuerbeträge aus dem innergemeinschaftlichen Erwerb von Gegenständen','steuer',39,'Abziehbare Vorsteuerbeträge'],
+ ['67','Vorsteuerbeträge aus Leistungen im Sinne des § 13b UStG','steuer',41,'Abziehbare Vorsteuerbeträge']
+];
+var UST_MONATE=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+function ustFehlt(e){return /fibu_ust_|does not exist|could not find|p_methode/i.test(e&&e.message||'')}
+function ustMName(m){return m==='ist'?'Ist-Versteuerung':'Soll-Versteuerung'}
+function ustCt(v){return Math.round(num(v)*100)}
+function ustHeute(){return new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Berlin'})}
+function ustVoll(e){return (e<0?'−':'')+Math.abs(e).toLocaleString('de-DE')+' €'}
+function ustCent(c){return euro(c/100)}
+function ustKopie(k,kz){var v=kz[k];if(k==='81'||k==='86'||k==='89'||k==='93'||k==='46')return String(v);return (v<0?'-':'')+(Math.abs(v)/100).toFixed(2).replace('.',',')}
+function ustAnzeige(k,kz){var v=kz[k];return (k==='81'||k==='86'||k==='89'||k==='93'||k==='46')?ustVoll(v):ustCent(v)}
+function ustEinstellung(ein){
+ var w=String((ein.filter(function(x){return x.schluessel==='ust_voranmeldung'})[0]||{}).wert||'').toLowerCase();
+ var v=String((ein.filter(function(x){return x.schluessel==='versteuerung'})[0]||{}).wert||'').toLowerCase();
+ return {q:/viertel|quartal/.test(w)?true:(/monat/.test(w)?false:null),dauer:/dauerfrist/.test(w),text:w,m:v==='ist'?'ist':'soll'};
+}
+function ustPerioden(jahr,quartal){
+ var a=[],q,m;
+ if(quartal){for(q=1;q<=4;q++)a.push({key:jahr+'-Q'+q,label:q+'. Quartal '+jahr,elster:['I.','II.','III.','IV.'][q-1]+' Kalendervierteljahr',monate:[3*q-2,3*q-1,3*q]})}
+ else{for(m=1;m<=12;m++)a.push({key:jahr+'-'+String(m).padStart(2,'0'),label:UST_MONATE[m-1]+' '+jahr,elster:UST_MONATE[m-1],monate:[m]})}
+ return a;
+}
+function ustFaellig(jahr,letzter,dauer){
+ var y=jahr,m=letzter+1+(dauer?1:0);while(m>12){m-=12;y++}
+ var d=new Date(Date.UTC(y,m-1,10,12)),w=d.getUTCDay();
+ if(w===6)d.setUTCDate(d.getUTCDate()+2);else if(w===0)d.setUTCDate(d.getUTCDate()+1);
+ return d.toISOString().slice(0,10);
+}
+function ustEnde(jahr,letzter){return new Date(Date.UTC(jahr,letzter,0,12)).toISOString().slice(0,10)}
+function ustBerechnen(rows,per,start){
+ var s={n81:0,n86:0,n89:0,n93:0,n46:0,kz47:0,kz66:0,kz61:0,kz67:0,ust:0,direkt:0,unklar:0,warn:0,zeilen:0},fehlt=[],vor=0,fest=0,gebucht=0;
+ per.monate.forEach(function(mn){
+  var r=rows[mn-1]||{},st=r.status||'nicht gebucht';
+  if(st==='nicht gebucht'){if(!start||mn<start)vor++;else fehlt.push(mn)}
+  else{gebucht++;if(st==='festgeschrieben')fest++}
+  ['n81','n86','n89','n93','n46','kz47','kz66','kz61','kz67'].forEach(function(k){s[k]+=ustCt(r[k])});
+  s.ust+=ustCt(r.ust_gebucht);s.direkt+=ustCt(r.ust_direkt);s.unklar+=num(r.zeilen_unklar);s.warn+=num(r.warnungen);s.zeilen+=num(r.zeilen);
+ });
+ var t=function(c){return c<0?Math.ceil(c/100):Math.floor(c/100)};
+ var kz={'81':t(s.n81),'86':t(s.n86),'89':t(s.n89),'93':t(s.n93),'46':t(s.n46),'47':s.kz47,'66':s.kz66,'61':s.kz61,'67':s.kz67};
+ kz['83']=kz['81']*19+kz['86']*7+kz['89']*19+kz['93']*7+kz['47']-kz['66']-kz['61']-kz['67'];
+ return {s:s,kz:kz,fehlt:fehlt,vorBeginn:vor===per.monate.length,fest:fest,gebucht:gebucht};
+}
+function ustWerte(kz,m){var w={};UST_KZ.forEach(function(x){w[x[0]]=x[2]==='basis'?kz[x[0]]:kz[x[0]]/100});w['83']=kz['83']/100;w.methode=m;return w}
+function ustAbweichung(meld,kz){
+ if(!meld)return [];
+ var w=meld.werte||{};
+ if(w.methode&&w.methode!==state.ustM)return [];
+ return UST_KZ.filter(function(x){var alt=x[2]==='basis'?Math.round(num(w[x[0]])):Math.round(num(w[x[0]])*100);return alt!==kz[x[0]]}).map(function(x){return x[0]});
+}
+function ustErgebnis(c){return c>0?'<b>'+ustCent(c)+'</b><div class="fb-muted">zahlen</div>':(c<0?'<b class="fb-ok">'+ustCent(-c)+'</b><div class="fb-muted">Erstattung</div>':'<b>0,00 €</b>')}
+function ustDaten(per,rows,start,ein,meldungen){
+ var cfg=ustEinstellung(ein),heute=ustHeute(),letzter=per.monate[per.monate.length-1],jahr=Number(per.key.slice(0,4));
+ var b=ustBerechnen(rows,per,start),aktiv=meldungen.filter(function(m){return m.zeitraum===per.key&&!m.aufgehoben_am});
+ var meld=aktiv.length?aktiv[aktiv.length-1]:null,diff=ustAbweichung(meld,b.kz);
+ var ende=ustEnde(jahr,letzter),faellig=ustFaellig(jahr,letzter,cfg.dauer),abgabe;
+ var andereM=meld&&meld.werte&&meld.werte.methode&&meld.werte.methode!==state.ustM;
+ if(andereM)abgabe={cl:'fb-warn',t:'abgegeben am '+dateDE(meld.abgegeben_am),n:'nach '+ustMName(meld.werte.methode)+' gerechnet – zum Vergleich die Ansicht umstellen'};
+ else if(meld){abgabe=diff.length?{cl:'fb-bad',t:'abgegeben am '+dateDE(meld.abgegeben_am)+', Zahlen seither geändert',n:'Berichtigung nötig (Kz '+diff.join(', ')+')'}:{cl:'fb-ok',t:(meld.art==='berichtigung'?'Berichtigung ':'')+'abgegeben am '+dateDE(meld.abgegeben_am),n:meld.ticket?'Ticket '+meld.ticket:''}}
+ else if(b.vorBeginn)abgabe={cl:'fb-muted',t:'keine Buchungen',n:'vor dem ersten gebuchten Monat'};
+ else if(ende>=heute)abgabe={cl:'fb-muted',t:'läuft noch',n:'fällig am '+dateDE(faellig)};
+ else if(faellig<heute)abgabe={cl:'fb-bad',t:'überfällig',n:'war fällig am '+dateDE(faellig)};
+ else abgabe={cl:'fb-warn',t:'fällig am '+dateDE(faellig),n:''};
+ if(!meld&&b.fehlt.length&&ende<heute)abgabe.n=(abgabe.n?abgabe.n+' · ':'')+'erst '+b.fehlt.map(function(m){return UST_MONATE[m-1]}).join(', ')+' buchen';
+ var buch=b.vorBeginn?'–':(b.fehlt.length?'<span class="fb-warn">'+b.fehlt.length+' Monat'+(b.fehlt.length>1?'e':'')+' nicht gebucht</span>':(b.fest===b.gebucht&&b.gebucht?'<span class="fb-ok">festgeschrieben</span>':'gebucht (Entwurf)'));
+ return {per:per,b:b,meld:meld,diff:diff,abgabe:abgabe,buch:buch,faellig:faellig,ende:ende};
+}
+async function ustLaden(jahr,methode){
+ var r=await Promise.all([must(client().rpc('fibu_ust_voranmeldung',{p_jahr:jahr,p_methode:methode})),must(client().from('fibu_ust_meldungen').select('*').order('id',{ascending:true})),einstellungen()]);
+ var rows=(r[0]||[]).slice().sort(function(a,b){return String(a.monat).localeCompare(String(b.monat))}),start=null;
+ rows.forEach(function(x,i){if(start===null&&(x.status!=='nicht gebucht'||num(x.zeilen)>0))start=i+1});
+ return {rows:rows,start:start,meldungen:(r[1]||[]).filter(function(m){return String(m.zeitraum).slice(0,4)===String(jahr)}),alle:r[1]||[],ein:r[2]||[]};
+}
+VIEW_RENDER.ust=async function(){
+ var heuteJahr=Number(ustHeute().slice(0,4)),jahr=state.ustJahr||heuteJahr,d;
+ if(!state.ustM){try{state.ustM=ustEinstellung(await einstellungen()).m}catch(e){state.ustM='soll'}}
+ try{d=await ustLaden(jahr,state.ustM)}
+ catch(e){if(ustFehlt(e))return '<div class="note">Für die Umsatzsteuer-Voranmeldung bitte zuerst die Skripte 65 und 66 in Supabase ausführen.</div>';throw e}
+ var cfg=ustEinstellung(d.ein),q=state.ustQ!=null?state.ustQ:(cfg.q!=null?cfg.q:true);state.ustQ=q;state.ustCache=d;state.ustJahr=jahr;
+ var liste=ustPerioden(jahr,q).map(function(p){return ustDaten(p,d.rows,d.start,d.ein,d.meldungen)});
+ var jahre=[];for(var y=2026;y<=Math.max(heuteJahr,2026);y++)jahre.push(y);
+ var sum={'81':0,'86':0,'89':0,'46':0,vst:0,'83':0};
+ liste.forEach(function(x){sum['81']+=x.b.kz['81'];sum['86']+=x.b.kz['86'];sum['89']+=x.b.kz['89'];sum['46']+=x.b.kz['46'];sum.vst+=x.b.kz['66']+x.b.kz['61']+x.b.kz['67'];sum['83']+=x.b.kz['83']});
+ var ueber=liste.filter(function(x){return x.abgabe.cl==='fb-bad'});
+ var hinweisRhythmus=cfg.q==null?'<div class="note"><b>Rhythmus noch nicht eingetragen.</b> Ob monatlich oder vierteljährlich, steht im Schreiben des Finanzamts mit der Steuernummer. Bitte unter „Regeln &amp; Stammdaten“ eintragen. Bis dahin zeigt das Tool Quartale.</div>':'';
+ return hinweisRhythmus+
+  '<div class="fb-nav" style="align-items:center"><label class="fb-muted" style="margin-right:4px">Jahr</label><select data-fbust-jahr>'+jahre.map(function(y){return '<option'+(y===jahr?' selected':'')+'>'+y+'</option>'}).join('')+'</select>'+
+  '<button type="button" data-fbust-q="0" class="'+(q?'':'on')+'">monatlich</button><button type="button" data-fbust-q="1" class="'+(q?'on':'')+'">vierteljährlich</button>'+
+  '<span class="fb-muted" style="margin-left:10px">Versteuerung</span><button type="button" data-fbust-m="soll" class="'+(state.ustM==='soll'?'on':'')+'">Soll</button><button type="button" data-fbust-m="ist" class="'+(state.ustM==='ist'?'on':'')+'">Ist</button>'+
+  '<button type="button" data-fbust-csv>CSV herunterladen</button></div>'+
+  (cfg.m!==state.ustM?'<p class="fb-warn">Laut Stammdaten versteuert ihr nach '+(cfg.m==='ist'?'Ist':'Soll')+'. Für die Voranmeldung bitte diese Ansicht verwenden.</p>':'')+
+  (cfg.q!=null&&cfg.q!==q?'<p class="fb-warn">Laut Stammdaten meldet ihr '+(cfg.q?'vierteljährlich':'monatlich')+'.</p>':'')+
+  (ueber.length?'<div class="fb-msg err">'+ueber.length+(ueber.length>1?' Zeiträume':' Zeitraum')+' überfällig oder mit geänderten Zahlen: '+ueber.map(function(x){return esc(x.per.label)}).join(', ')+'.</div>':'')+
+  '<style>.fb-ust td{white-space:nowrap}.fb-ust td:nth-child(1),.fb-ust td:nth-child(2),.fb-ust td:nth-child(9){white-space:normal}</style><div class="table-wrap" style="overflow:auto"><table class="s9table fb-ust"><tr><th>Zeitraum</th><th>Buchungen</th><th style="text-align:right">Umsätze 19 %<div class="fb-muted">Kz 81</div></th><th style="text-align:right">Umsätze 7 %<div class="fb-muted">Kz 86</div></th><th style="text-align:right">EU-Erwerb<div class="fb-muted">Kz 89</div></th><th style="text-align:right">§ 13b<div class="fb-muted">Kz 46</div></th><th style="text-align:right">Vorsteuer<div class="fb-muted">Kz 66+61+67</div></th><th style="text-align:right">Ergebnis<div class="fb-muted">Kz 83</div></th><th>Abgabe</th><th></th></tr>'+
+  liste.map(function(x,i){var kz=x.b.kz,leer=x.b.vorBeginn&&!x.meld;
+   return '<tr'+(leer?' style="opacity:.55"':'')+'><td><b>'+esc(x.per.label)+'</b></td><td>'+x.buch+(x.b.s.unklar||x.b.s.warn||x.b.s.direkt?'<div class="fb-warn">prüfen</div>':'')+'</td>'+
+    '<td style="text-align:right">'+ustVoll(kz['81'])+'</td><td style="text-align:right">'+ustVoll(kz['86'])+'</td><td style="text-align:right">'+ustVoll(kz['89'])+'</td><td style="text-align:right">'+ustVoll(kz['46'])+'</td>'+
+    '<td style="text-align:right">'+ustCent(kz['66']+kz['61']+kz['67'])+'</td><td style="text-align:right">'+ustErgebnis(kz['83'])+'</td>'+
+    '<td><span class="'+x.abgabe.cl+'">'+esc(x.abgabe.t)+'</span>'+(x.abgabe.n?'<div class="fb-muted">'+esc(x.abgabe.n)+'</div>':'')+'</td>'+
+    '<td style="white-space:nowrap">'+(leer?'':'<button type="button" class="mini edit" data-fbust-open="'+i+'">ELSTER-Werte</button> <button type="button" class="mini edit" data-fbust-zopen="'+i+'">Zusammensetzung</button>')+'</td></tr>'}).join('')+
+  '<tr><td><b>Summe '+jahr+'</b></td><td></td><td style="text-align:right"><b>'+ustVoll(sum['81'])+'</b></td><td style="text-align:right"><b>'+ustVoll(sum['86'])+'</b></td><td style="text-align:right"><b>'+ustVoll(sum['89'])+'</b></td><td style="text-align:right"><b>'+ustVoll(sum['46'])+'</b></td><td style="text-align:right"><b>'+ustCent(sum.vst)+'</b></td><td style="text-align:right">'+ustErgebnis(sum['83'])+'</td><td></td><td></td></tr>'+
+  '</table></div>'+
+  '<div class="note" style="margin-top:14px"><b>So geht’s:</b> 1. Im Buchungsjournal alle Monate des Zeitraums buchen („Monat buchen“), damit die Zahlen vollständig sind. 2. Beim Zeitraum auf „ELSTER-Werte“ klicken und die Kennzahlen in ELSTER ins Formular „Umsatzsteuer-Voranmeldung '+jahr+'“ übertragen. 3. Nach dem Senden „Als abgegeben markieren“, am besten mit dem Transferticket aus ELSTER. Ändern sich danach Buchungen in diesem Zeitraum, zeigt das Tool an, dass eine berichtigte Voranmeldung nötig ist.<br><span class="fb-muted">Grundlage ist das Buchungsjournal. '+(state.ustM==='ist'?'<b>Ist-Versteuerung:</b> Umsatzsteuer, wenn das Geld eingeht (Anzahlungen, Restzahlungen, Gutscheinverkäufe; Erstattungen mindern). Unbezahlte Rechnungen zählen noch nicht. Vorsteuer nach Rechnungseingang.':'<b>Soll-Versteuerung:</b> Umsätze mit der Leistung, Anzahlungen und Gutscheine bei Zahlungseingang.')+' Fälligkeit: 10. des Folgemonats'+(cfg.dauer?' plus ein Monat Dauerfristverlängerung':'')+', bei Wochenende der nächste Montag; Feiertage sind nicht berücksichtigt.</span></div>';
+};
+function ustDetail(i){
+ var d=state.ustCache;if(!d)return;
+ var x=ustDaten(ustPerioden(state.ustJahr,state.ustQ)[i],d.rows,d.start,d.ein,d.meldungen),kz=x.b.kz,jahr=state.ustJahr;
+ var warn=[];
+ if(x.b.fehlt.length)warn.push('Noch nicht gebucht: '+x.b.fehlt.map(function(m){return UST_MONATE[m-1]}).join(', ')+'. Bitte erst im Buchungsjournal buchen, sonst fehlen Umsätze.');
+ if(x.b.s.unklar)warn.push(x.b.s.unklar+' Buchung(en) mit unbekanntem Steuerschlüssel – nicht mitgerechnet. Bitte im Buchungsjournal prüfen.');
+ if(x.b.s.warn)warn.push(x.b.s.warn+' Warnung(en) im Buchungsjournal – diese Vorgänge sind nicht gebucht und fehlen hier.');
+ if(x.b.s.direkt)warn.push('Es gibt Buchungen direkt auf ein Umsatzsteuerkonto ('+ustCent(x.b.s.direkt)+'). Die sind in Kz 81/86 nicht enthalten – bitte mit dem Steuerberater klären.');
+ if(x.ende>=ustHeute())warn.push('Der Zeitraum ist noch nicht zu Ende. Abgeben erst nach dem '+dateDE(x.ende)+'.');
+ if(x.diff.length)warn.push('Seit der Abgabe am '+dateDE(x.meld.abgegeben_am)+' haben sich die Zahlen geändert (Kz '+x.diff.join(', ')+'). Bitte eine berichtigte Voranmeldung abgeben: in ELSTER dasselbe Formular, dazu „Berichtigte Anmeldung“ ankreuzen (Kz 10).');
+ var rows=UST_KZ.filter(function(k){return kz[k[0]]!==0||k[0]==='81'||k[0]==='66'});
+ var hist=d.alle.filter(function(m){return m.zeitraum===x.per.key});
+ var bg=modal('<h3>Umsatzsteuer-Voranmeldung '+jahr+' · '+esc(x.per.label)+' <span class="fb-muted">('+ustMName(state.ustM)+')</span></h3>'+
+  '<p class="fb-muted">In ELSTER: Formular „Umsatzsteuer-Voranmeldung '+jahr+'“, auf der ersten Seite Voranmeldungszeitraum „'+esc(x.per.elster)+'“ ankreuzen. In ELSTER steht links die <b>Zeile</b> (z. B. 38); die <b>Kennzahl</b> (Kz, z. B. 66) steht klein im grauen Balken unter dem Eingabefeld. Über das Menü (☰ oben links) springst du zur jeweiligen Seite. Beträge ohne Tausenderpunkt eintragen. Alle Felder, die hier nicht stehen, bleiben leer.</p>'+
+  (warn.length?'<div style="margin:10px 0;padding:10px 12px;border-radius:10px;background:#fef2f2;color:#991b1b">'+warn.map(esc).join('<br>')+'</div>':'')+
+  '<div class="table-wrap" style="overflow:auto"><table class="s9table"><tr><th>Zeile</th><th>Kz</th><th>Bezeichnung</th><th style="text-align:right">Wert</th><th></th></tr>'+
+  rows.map(function(k){return '<tr><td>'+k[3]+'</td><td><b>'+k[0]+'</b></td><td>'+esc(k[1])+'<div class="fb-muted">ELSTER-Seite „'+esc(k[4])+'“</div></td><td style="text-align:right"><b>'+ustAnzeige(k[0],kz)+'</b></td><td><button type="button" class="mini edit" data-fbust-copy="'+esc(ustKopie(k[0],kz))+'">Kopieren</button></td></tr>'}).join('')+
+  '<tr><td>50</td><td><b>83</b></td><td>Verbleibende Umsatzsteuer-Vorauszahlung / Überschuss: rechnet ELSTER selbst aus. Zur Kontrolle sollte dort stehen (Erstattung mit Minus):<div class="fb-muted">ELSTER-Seite „Vorauszahlung/Überschuss“</div></td><td style="text-align:right">'+ustErgebnis(kz['83'])+'</td><td></td></tr></table></div>'+
+  (hist.length?'<h4 style="margin:14px 0 6px">Abgaben zu diesem Zeitraum</h4><ul style="margin:0;padding-left:18px">'+hist.map(function(m){return '<li'+(m.aufgehoben_am?' style="opacity:.6"':'')+'>'+(m.art==='berichtigung'?'Berichtigung':'Erstmeldung')+' am '+dateDE(m.abgegeben_am)+(m.ticket?' · Ticket '+esc(m.ticket):'')+' · Ergebnis '+esc(ustCent(Math.round(num((m.werte||{})['83'])*100)))+(m.aufgehoben_am?' · aufgehoben: '+esc(m.aufgehoben_grund||''):' <button type="button" class="mini edit" data-fbust-undo="'+esc(m.id)+'">Markierung aufheben</button>')+'</li>'}).join('')+'</ul>':'')+
+  '<div class="fb-grid" style="margin-top:14px"><div><label>Abgegeben am</label><input type="date" id="fbUstDate" value="'+ustHeute()+'" max="'+ustHeute()+'"></div><div><label>Transferticket aus ELSTER (optional)</label><input type="text" id="fbUstTicket" maxlength="80"></div></div>'+
+  '<div class="fb-actions"><button type="button" class="btn btn-secondary" data-fbcancel>Schließen</button><button type="button" class="btn btn-secondary" data-fbust-zus>Zusammensetzung ansehen</button><button type="button" class="btn btn-primary" data-fbust-save>'+(x.meld?'Berichtigung als abgegeben markieren':'Als abgegeben markieren')+'</button></div>');
+ waitModal(bg,function(){return undefined});
+ bg.querySelector('[data-fbust-zus]').onclick=function(){ustZusammensetzung(i)};
+ bg.querySelectorAll('[data-fbust-copy]').forEach(function(b){b.onclick=function(){
+  var t=b.dataset.fbustCopy,ok=function(){b.textContent='Kopiert ✓';setTimeout(function(){b.textContent='Kopieren'},1500)};
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,function(){prompt('Zum Kopieren markieren:',t)});return}}catch(e){}
+  prompt('Zum Kopieren markieren:',t);
+ }});
+ bg.querySelectorAll('[data-fbust-undo]').forEach(function(b){b.onclick=function(){
+  var g=prompt('Warum wird die Markierung aufgehoben? (z. B. „versehentlich markiert“)');if(g===null)return;
+  runAction(function(){return must(client().rpc('fibu_ust_meldung_aufheben',{p_id:Number(b.dataset.fbustUndo),p_grund:g.trim()}))},'Markierung aufgehoben. Der Eintrag bleibt als Nachweis sichtbar.');
+ }});
+ bg.querySelector('[data-fbust-save]').onclick=function(){
+  var dt=bg.querySelector('#fbUstDate').value,tk=bg.querySelector('#fbUstTicket').value.trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dt))return alert('Bitte das Abgabedatum angeben.');
+  if(dt>ustHeute())return alert('Das Abgabedatum darf nicht in der Zukunft liegen.');
+  if(x.b.fehlt.length&&!confirm('Für diesen Zeitraum sind noch nicht alle Monate gebucht. Trotzdem als abgegeben markieren?'))return;
+  if(!confirm('Voranmeldung '+x.per.label+' als abgegeben am '+dateDE(dt)+' markieren?\n\nGespeichert werden die Werte von oben (Ergebnis '+ustCent(x.b.kz['83'])+'). In ELSTER selbst wird dadurch nichts gesendet.'))return;
+  runAction(function(){return must(client().rpc('fibu_ust_meldung_erfassen',{p_zeitraum:x.per.key,p_abgegeben_am:dt,p_ticket:tk||null,p_werte:ustWerte(x.b.kz,state.ustM)}))},function(r){return (r&&r.art==='berichtigung'?'Berichtigung':'Voranmeldung')+' '+x.per.label+' als abgegeben gespeichert.'});
+ };
+}
+var UST_GRUPPEN=[
+ {id:'81',titel:'Kz 81 · Umsätze 19 %',f:function(r){return r.art==='ust'&&num(r.satz)===19},basis:true,st:'USt 19 %'},
+ {id:'86',titel:'Kz 86 · Umsätze 7 %',f:function(r){return r.art==='ust'&&num(r.satz)===7},basis:true,st:'USt 7 %'},
+ {id:'89',titel:'Kz 89 und Kz 61 · Innergemeinschaftliche Erwerbe 19 %',f:function(r){return r.art==='ig'&&num(r.satz)===19},basis:true,st:'Steuer = Vorsteuer Kz 61'},
+ {id:'93',titel:'Kz 93 und Kz 61 · Innergemeinschaftliche Erwerbe 7 %',f:function(r){return r.art==='ig'&&num(r.satz)===7},basis:true,st:'Steuer = Vorsteuer Kz 61'},
+ {id:'46',titel:'Kz 46, 47 und 67 · Leistungen nach § 13b UStG',f:function(r){return r.art==='13b'},basis:true,st:'Steuer Kz 47 = Vorsteuer Kz 67'},
+ {id:'66',titel:'Kz 66 · Vorsteuer aus Rechnungen',f:function(r){return r.art==='vst'||r.art==='vst_direkt'},basis:false,st:'Vorsteuer'},
+ {id:'61d',titel:'Kz 61 · Vorsteuer EU-Erwerb (direkt gebucht)',f:function(r){return r.art==='ig_vst_direkt'},basis:false,st:'Vorsteuer'},
+ {id:'67d',titel:'Kz 67 · Vorsteuer § 13b (direkt gebucht)',f:function(r){return r.art==='rc_vst_direkt'},basis:false,st:'Vorsteuer'},
+ {id:'ud',titel:'Umsatzsteuer direkt auf Steuerkonto – bitte prüfen',f:function(r){return r.art==='ust_direkt'},basis:false,st:'Umsatzsteuer'},
+ {id:'unklar',titel:'Unklar – bitte prüfen',f:function(r){return r.art==='unklar'},basis:false,st:''}
+];
+function ustHerkunft(r){
+ var b=num(r.brutto);
+ if(r.quelle==='zahlung_kunde')return b<0?'Erstattung an Kunde':(/^17/.test(String(r.gegenkonto||''))?'Anzahlung / Zahlung vor der Fahrt':'Zahlung auf Rechnung');
+ if(r.quelle==='gutschein')return b<0?'Gutschein erstattet':'Gutscheinverkauf';
+ return (typeof QUELLE!=='undefined'&&QUELLE[r.quelle])||r.quelle||'';
+}
+async function ustZusammensetzung(i){
+ var per=ustPerioden(state.ustJahr,state.ustQ)[i],jahr=Number(per.key.slice(0,4));
+ var von=jahr+'-'+String(per.monate[0]).padStart(2,'0')+'-01',bis=jahr+'-'+String(per.monate[per.monate.length-1]).padStart(2,'0')+'-01';
+ var bg=modal('<h3>Zusammensetzung · '+esc(per.label)+'</h3><div class="empty">Lade …</div>'),box=bg.querySelector('.fb-modal'),rows;
+ box.style.maxWidth='1100px';
+ try{rows=await must(client().rpc('fibu_ust_details',{p_von:von,p_bis:bis,p_methode:state.ustM}))||[]}
+ catch(e){box.innerHTML='<h3>Zusammensetzung</h3><p class="fb-bad">'+esc(ustFehlt(e)?'Bitte zuerst Skript 67 in Supabase ausführen.':(e.message||String(e)))+'</p><div class="fb-actions"><button type="button" class="btn btn-secondary" data-fbcancel>Schließen</button></div>';waitModal(bg,function(){return undefined});return}
+ var td='text-align:right;white-space:nowrap';
+ var html='<h3>Zusammensetzung · Umsatzsteuer-Voranmeldung '+esc(per.label)+' <span class="fb-muted">('+ustMName(state.ustM)+')</span></h3>'+
+  '<p class="fb-muted">'+(state.ustM==='ist'?'<b>Umsatzsteuer:</b> alle Zahlungen von Kunden im Zeitraum – Anzahlungen, Restzahlungen auf Rechnungen und Gutscheinverkäufe; Erstattungen stehen mit Minus. Noch nicht bezahlte Rechnungen fehlen hier bewusst, sie zählen erst, wenn das Geld da ist. ':'<b>Umsatzsteuer:</b> Rechnungen nach Leistungsdatum, Anzahlungen und Gutscheine bei Zahlung. ')+
+  '<b>Vorsteuer:</b> alle Eingangsrechnungen und Belege mit Vorsteuer im Zeitraum. Die Summe jeder Gruppe ergibt die Kennzahl; bei den Bemessungsgrundlagen trägt man in ELSTER nur volle Euro ein (Cent abgeschnitten).</p>';
+ var n=0;
+ UST_GRUPPEN.forEach(function(g){
+  var rs=rows.filter(g.f);if(!rs.length)return;n++;
+  var sb=0,sn=0,ss=0;rs.forEach(function(r){sb+=ustCt(r.brutto);sn+=ustCt(r.netto);ss+=ustCt(r.steuer)});
+  var voll=sn<0?Math.ceil(sn/100):Math.floor(sn/100);
+  var kopf=g.basis?'netto '+ustCent(sn)+' → in ELSTER '+ustVoll(voll)+(g.st?' · '+g.st+' '+ustCent(ss):''):(g.st?g.st+' gesamt '+ustCent(ss):'');
+  html+='<details open style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">'+esc(g.titel)+' <span class="fb-muted" style="font-weight:400">· '+rs.length+' Buchung'+(rs.length===1?'':'en')+' · '+esc(kopf)+'</span></summary>'+
+   '<div class="table-wrap" style="overflow:auto;max-height:360px"><table class="s9table"><tr><th>Datum</th><th>Beleg</th><th>Text</th><th>Herkunft</th><th style="text-align:right">Brutto</th><th style="text-align:right">Netto</th><th style="text-align:right">Steuer</th></tr>'+
+   rs.map(function(r){return '<tr><td style="white-space:nowrap">'+dateDE(r.datum)+'</td><td>'+esc(r.beleg||'–')+(r.belegnummer?'<div class="fb-muted">'+esc(r.belegnummer)+'</div>':'')+'</td><td>'+esc(r.text||'')+(r.hinweis?'<div class="fb-muted">'+esc(r.hinweis)+'</div>':'')+'</td><td>'+esc(ustHerkunft(r))+(g.id==='66'||g.id==='ud'?'<div class="fb-muted">'+num(r.satz)+' %</div>':'')+'</td>'+
+    '<td style="'+td+'">'+euro(r.brutto)+'</td><td style="'+td+'">'+euro(r.netto)+'</td><td style="'+td+'">'+euro(r.steuer)+'</td></tr>'}).join('')+
+   '<tr><td colspan="4"><b>Summe</b></td><td style="'+td+'"><b>'+ustCent(sb)+'</b></td><td style="'+td+'"><b>'+ustCent(sn)+'</b></td><td style="'+td+'"><b>'+ustCent(ss)+'</b></td></tr></table></div></details>';
+ });
+ if(!n)html+='<p>In diesem Zeitraum gibt es keine Buchungen mit Umsatzsteuer oder Vorsteuer.</p>';
+ html+='<div class="fb-actions"><button type="button" class="btn btn-secondary" data-fbust-zcsv>CSV herunterladen</button><button type="button" class="btn btn-secondary" data-fbust-back>Zu den ELSTER-Werten</button><button type="button" class="btn btn-primary" data-fbcancel>Schließen</button></div>';
+ box.innerHTML=html;
+ waitModal(bg,function(){return undefined});
+ bg.querySelector('[data-fbust-back]').onclick=function(){ustDetail(i)};
+ bg.querySelector('[data-fbust-zcsv]').onclick=function(){
+  var f=function(v){return num(v).toFixed(2).replace('.',',')},q=function(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'};
+  var L=[['Gruppe','Datum','Beleg','Belegarchiv','Text','Herkunft','Satz','Brutto','Netto','Steuer','Hinweis'].join(';')];
+  UST_GRUPPEN.forEach(function(g){rows.filter(g.f).forEach(function(r){L.push([q(g.titel),q(dateDE(r.datum)),q(r.beleg),q(r.belegnummer),q(r.text),q(ustHerkunft(r)),num(r.satz),f(r.brutto),f(r.netto),f(r.steuer),q(r.hinweis)].join(';'))})});
+  var u=URL.createObjectURL(new Blob(['﻿'+L.join('\r\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='USt-Zusammensetzung-'+per.key+'-'+state.ustM+'.csv';a.click();setTimeout(function(){URL.revokeObjectURL(u)},1000);
+ };
+}
+VIEW_WIRE.ust=function(){
+ var g=host(),s=g.querySelector('[data-fbust-jahr]');
+ if(s)s.onchange=function(){state.ustJahr=Number(s.value);render()};
+ g.querySelectorAll('[data-fbust-q]').forEach(function(b){b.onclick=function(){state.ustQ=b.dataset.fbustQ==='1';render()}});
+ g.querySelectorAll('[data-fbust-m]').forEach(function(b){b.onclick=function(){state.ustM=b.dataset.fbustM;render()}});
+ g.querySelectorAll('[data-fbust-open]').forEach(function(b){b.onclick=function(){ustDetail(Number(b.dataset.fbustOpen))}});
+ g.querySelectorAll('[data-fbust-zopen]').forEach(function(b){b.onclick=function(){ustZusammensetzung(Number(b.dataset.fbustZopen))}});
+ var c=g.querySelector('[data-fbust-csv]');
+ if(c)c.onclick=function(){
+  var d=state.ustCache;if(!d)return;
+  var f=function(v){return String(v).replace('.',',')},q2=function(v){return '"'+String(v).replace(/"/g,'""')+'"'};
+  var L=[['Zeitraum','Buchungen','Kz81','Kz86','Kz89','Kz93','Kz46','Kz47','Kz66','Kz61','Kz67','Kz83','Abgabe'].join(';')];
+  ustPerioden(state.ustJahr,state.ustQ).forEach(function(p){var x=ustDaten(p,d.rows,d.start,d.ein,d.meldungen),k=x.b.kz;
+   L.push([q2(p.label),q2(String(x.buch).replace(/<[^>]+>/g,'')),k['81'],k['86'],k['89'],k['93'],k['46'],f((k['47']/100).toFixed(2)),f((k['66']/100).toFixed(2)),f((k['61']/100).toFixed(2)),f((k['67']/100).toFixed(2)),f((k['83']/100).toFixed(2)),q2(x.abgabe.t+(x.abgabe.n?' – '+x.abgabe.n:''))].join(';'))});
+  var u=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='USt-Voranmeldung-'+state.ustJahr+(state.ustQ?'-Quartale':'-Monate')+'-'+state.ustM+'.csv';a.click();setTimeout(function(){URL.revokeObjectURL(u)},1000);
+ };
 };
 
 /* ---------- Eingangsrechnung hinzufügen: Beleg-Pflicht + Kategorien aus dem Kontenplan ---------- */
@@ -12809,7 +13130,7 @@ body{font-family:'Montserrat','Segoe UI',Tahoma,Geneva,Verdana,sans-serif!import
   var move=function(){var n=panel.nextSibling;while(n){var nx=n.nextSibling;panel.appendChild(n);n=nx;}};
   move();
   new MutationObserver(function(){if(panel.nextSibling)move();}).observe(app,{childList:true});
-  var foot=document.createElement('div');foot.id='wm14foot';foot.textContent='Zahlungen & Buchhaltung · Version 14.0';
+  var foot=document.createElement('div');foot.id='wm14foot';foot.textContent='Zahlungen & Buchhaltung · Version 14.5';
   app.insertAdjacentElement('afterend',foot);
   new MutationObserver(sync).observe(tabs,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
   watchPanel();
