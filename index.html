@@ -11311,7 +11311,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;
 <script id="wm-fibu-70">
 (function(root){
 'use strict';
-var VERSION='14.5';
+var VERSION='14.7';
 var BUCKET={operating_cost:'op',personnel:'op',investment:'inv',financing:'fin',financial_expense:'fin',neutral:'fin',tax:'tax',revenue_reduction:'revenue',clarification:'clarify'};
 var BELEGARTEN=[['eingangsrechnung','Eingangsrechnung'],['kassenbon','Kassenbon / Quittung'],['kontoauszug','Kontoauszug / Bankbeleg'],['lohnjournal','Lohnjournal (Lexware)'],['steuerbescheid','Steuerbescheid'],['vertrag','Vertrag'],['ausgangsrechnung','Ausgangsrechnung'],['sonstiges','Sonstiges']];
 var ENTSCHEIDUNG={'0_korrekt':'0 % korrekt (keine Vorsteuer)','19':'19 % Vorsteuer','7':'7 % Vorsteuer','reverse_charge':'Reverse-Charge (§ 13b, Leistung z. B. Meta)','ig_erwerb':'EU-Erwerb (Ware aus EU-Land, 19 % USt und 19 % Vorsteuer)','gemischt':'gemischt (Vorsteuerbetrag)'};
@@ -11416,7 +11416,7 @@ function open(button,view){
  state.view=view||state.view||'uebersicht';
  render();
 }
-var VIEWS=[['uebersicht','Übersicht'],['journal','Buchungsjournal'],['ust','USt-Voranmeldung'],['fehlend','Belege fehlen'],['archiv','Belegarchiv'],['vorsteuer','Vorsteuer prüfen'],['dubletten','Doppelte prüfen'],['klaerfaelle','Klärfälle'],['konten','Kontenplan'],['regeln','Regeln & Stammdaten']];
+var VIEWS=[['uebersicht','Übersicht'],['journal','Buchungsjournal'],['ust','USt-Voranmeldung'],['fehlend','Belege fehlen'],['archiv','Belegarchiv'],['vorsteuer','Vorsteuer prüfen'],['dubletten','Doppelte prüfen'],['klaerfaelle','Klärfälle'],['konten','Kontenplan'],['regeln','Regeln & Stammdaten'],['sicherung','Datensicherung']];
 function frame(inner,msg){
  return '<section class="s9" id="wmFibu61"><h2>Buchhaltung</h2><p class="s9p">Belege, Prüflisten und Kontenplan (SKR03) für Jahresabschluss und DATEV-Export.</p>'+
   '<div class="fb-nav">'+VIEWS.map(function(v){return '<button type="button" data-fbview="'+v[0]+'" class="'+(state.view===v[0]?'on':'')+'">'+esc(v[1])+'</button>'}).join('')+'</div>'+
@@ -11673,8 +11673,8 @@ var OFFEN={fehlt:1,teilweise:1,betrag_fehlt:1};
 var VIEW_RENDER={},VIEW_WIRE={};
 
 VIEW_RENDER.uebersicht=async function(){
- var r=await Promise.all([bankRows(),vorsteuerRows(),klaerRows(),belegRows(),einstellungen(),must(client().rpc('fibu_eingang_pruefung')).catch(function(){return null}),must(client().rpc('fibu_naechster_offener_monat')).catch(function(){return null})]);
- var dub=r[5],jm=r[6];
+ var r=await Promise.all([bankRows(),vorsteuerRows(),klaerRows(),belegRows(),einstellungen(),must(client().rpc('fibu_eingang_pruefung')).catch(function(){return null}),must(client().rpc('fibu_naechster_offener_monat')).catch(function(){return null}),must(client().from('fibu_datensicherungen').select('erstellt_am').order('erstellt_am',{ascending:false}).limit(1)).catch(function(){return null})]);
+ var dub=r[5],jm=r[6],sich=r[7];
  var bank=r[0],vst=r[1],kl=r[2],bel=r[3],ein=r[4];
  var out=bank.filter(function(x){return x.direction==='out'}),fehlt=out.filter(function(x){return num(x.anzahl_belege)===0}),teil=out.filter(function(x){var st=statusOf(x);return st==='teilweise'||st==='betrag_fehlt'});
  var offen=vst.filter(function(x){return !x.entscheidung}),gueltig=bel.filter(function(x){return !x.ungueltig_am});
@@ -11691,6 +11691,7 @@ VIEW_RENDER.uebersicht=async function(){
   '</div><div class="s9k">'+
   card('Kategorien freigegeben',freigegeben+' von '+(state.cats||[]).length,freigegeben===(state.cats||[]).length?'green':'amber','Steuerberater')+
   (jm?card('Buchungsjournal','Monat '+monatText(jm),'','als Nächstes buchen und festschreiben'):'')+
+  (function(){if(sich===null)return card('Datensicherung','Skript 70 fehlt','amber','unter „Datensicherung“');var l=sich[0];if(!l)return card('Datensicherung','noch keine','fb-bad','unter „Datensicherung“ erstellen');var t=Math.floor((Date.now()-Date.parse(l.erstellt_am))/864e5);return card('Letzte Datensicherung',esc(new Date(l.erstellt_am).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'})),t>31?'amber':'green',t>31?'älter als ein Monat – bitte neu sichern':(t===0?'heute':'vor '+t+' Tag'+(t===1?'':'en')))})()+
   card('DATEV-Beraternummer',bn?esc(bn):'fehlt',bn?'green':'amber',bn?'':'vor dem ersten Export eintragen')+
   card('Mandantennummer',esc((ein.filter(function(x){return x.schluessel==='datev_mandantennummer'})[0]||{}).wert||'–'),'','Steuerberatungsvertrag')+
   (function(){var w=(ein.filter(function(x){return x.schluessel==='ust_voranmeldung'})[0]||{}).wert;return card('USt-Voranmeldung',esc(w||'Rhythmus fehlt'),w?'':'amber',w?'Zahlen und Abgabe unter „USt-Voranmeldung“':'laut Finanzamt unter „Regeln & Stammdaten“ eintragen')})()+
@@ -12215,7 +12216,7 @@ VIEW_WIRE.journal=function(){
  if(f)f.onclick=function(){
   var m=state.journalMonat,w=(state.cache.monate||[]).filter(function(x){return String(x.monat).slice(0,10)===m})[0]||{};
   if(!confirm('Monat '+monatText(m)+' festschreiben?\n\nDas Tool bucht den Monat vorher noch einmal mit den aktuellen Daten. Danach sind die Buchungen unveränderbar (GoBD). Spätere Änderungen werden automatisch als Storno und Korrektur im nächsten Monat gebucht.'+(num(w.warnungen)?'\n\nAchtung: '+num(w.warnungen)+' Vorgänge sind noch nicht gebucht (siehe Warnungen). Sie werden später als Nachbuchung erfasst.':'')))return;
-  runAction(async function(){return await must(client().rpc('fibu_monat_festschreiben',{p_monat:m}))},function(r){state.journalMonat=monatNaechster(m);return 'Monat '+monatText(m)+' festgeschrieben ('+num(r&&r.festgeschrieben)+' Buchungen).'});
+  runAction(async function(){return await must(client().rpc('fibu_monat_festschreiben',{p_monat:m}))},function(r){state.journalMonat=monatNaechster(m);return 'Monat '+monatText(m)+' festgeschrieben ('+num(r&&r.festgeschrieben)+' Buchungen). Bitte jetzt unter „Datensicherung“ eine neue Sicherung erstellen.'});
  };
  g.querySelectorAll('[data-fbjdel]').forEach(function(x){x.onclick=function(){
   if(!confirm('Diese manuelle Buchung löschen? Sie ist noch nicht festgeschrieben.'))return;
@@ -12927,6 +12928,307 @@ VIEW_WIRE.ust=function(){
  };
 };
 
+/* ---------- 14.6: Datensicherung außerhalb von Supabase (Skript 70) ---------- */
+var SICH_ZIPJS='https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.8.61/dist/zip.min.js';
+var SICH_SEITE=500,SICH_BYTES=2000000;
+function sichFehlt(e){return /fibu_datensicherungen|fibu_sicherung_|does not exist|could not find/i.test(e&&e.message||'')}
+function sichLadeZip(){
+ return new Promise(function(res,rej){
+  if(window.zip&&window.zip.ZipWriter)return res(window.zip);
+  var s=document.createElement('script');s.src=SICH_ZIPJS;
+  s.onload=function(){window.zip&&window.zip.ZipWriter?res(window.zip):rej(new Error('Die ZIP-Bibliothek wurde nicht geladen.'))};
+  s.onerror=function(){rej(new Error('Die ZIP-Bibliothek konnte nicht geladen werden. Besteht eine Internetverbindung?'))};
+  document.head.appendChild(s);
+ });
+}
+async function sichSha(bytes){var h=await crypto.subtle.digest('SHA-256',bytes);return Array.prototype.map.call(new Uint8Array(h),function(b){return ('0'+b.toString(16)).slice(-2)}).join('')}
+function sichGroesse(b){b=Number(b)||0;return b>=1048576?(b/1048576).toLocaleString('de-DE',{maximumFractionDigits:1})+' MB':(b>=1024?Math.round(b/1024).toLocaleString('de-DE')+' KB':b+' B')}
+function sichZeit(d){var x=new Date(d);return x.toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'})+' '+x.toLocaleTimeString('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'})}
+function sichStempel(d){var p=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);return p.replace(' ','-').replace(':','')}
+function sichQ(n){return '"'+String(n).replace(/"/g,'""')+'"'}
+function sichDdl(s){
+ var tab=s.tabellen||[],L=['-- Schritt 1 von 5: Tabellen, Schlüssel und Indizes (Datensicherung Zahlungstool)','set check_function_bodies = off;',''];
+ var schemas={};tab.forEach(function(t){schemas[t.schema]=1});
+ Object.keys(schemas).forEach(function(x){if(x!=='public')L.push('create schema if not exists '+sichQ(x)+';')});
+ (s.typen||[]).forEach(function(t){L.push('create type '+sichQ(t.schema)+'.'+sichQ(t.name)+' as enum ('+(t.werte||[]).map(function(w){return "'"+String(w).replace(/'/g,"''")+"'"}).join(', ')+');')});
+ (s.sequenzen||[]).forEach(function(q){L.push('create sequence if not exists '+sichQ(q.schema)+'.'+sichQ(q.name)+';')});
+ L.push('');
+ tab.forEach(function(t){
+  L.push('create table if not exists '+sichQ(t.schema)+'.'+sichQ(t.tabelle)+' (');
+  L.push((t.spalten||[]).map(function(c){
+   var d='  '+sichQ(c.name)+' '+c.typ;
+   if(c.identitaet)d+=' generated '+(c.identitaet==='a'?'always':'by default')+' as identity';
+   else if(c.generiert)d+=' generated always as ('+c.standard+') stored';
+   else if(c.standard!=null)d+=' default '+c.standard;
+   if(c.nicht_null)d+=' not null';
+   return d}).join(',\n'));
+  L.push(');');
+  if(t.kommentar)L.push('comment on table '+sichQ(t.schema)+'.'+sichQ(t.tabelle)+" is '"+String(t.kommentar).replace(/'/g,"''")+"';");
+  L.push('');
+ });
+ var fk=[];
+ tab.forEach(function(t){(t.bedingungen||[]).forEach(function(b){
+  var z='alter table '+sichQ(t.schema)+'.'+sichQ(t.tabelle)+' add constraint '+sichQ(b.name)+' '+b.definition+';';
+  if(/^TRIGGER/i.test(b.definition))return;
+  if(/^FOREIGN KEY/i.test(b.definition))fk.push(z);else L.push(z)})});
+ L.push('');fk.forEach(function(z){L.push(z)});L.push('');
+ tab.forEach(function(t){(t.indizes||[]).forEach(function(i){L.push(i+';')})});
+ return L.join('\n')+'\n';
+}
+function sichFunktionen(s){
+ var fn=function(f){return '-- '+f.schema+'.'+f.name+'('+f.argumente+')\n'+f.definition.replace(/\s+$/,'')+';\n'};
+ var vw=function(v){var d=String(v.definition).replace(/;\s*$/,'');return v.materialisiert?'create materialized view if not exists '+sichQ(v.schema)+'.'+sichQ(v.name)+' as\n'+d+';\n':'create or replace view '+sichQ(v.schema)+'.'+sichQ(v.name)+(v.optionen&&v.optionen.length?' with ('+v.optionen.join(', ')+')':'')+' as\n'+d+';\n'};
+ var f=s.funktionen||[];
+ return '-- Schritt 2 von 5: Funktionen und Ansichten (Datensicherung Zahlungstool)\nset check_function_bodies = off;\n\n'+f.filter(function(x){return !x.nach_ansichten}).map(fn).join('\n')+'\n-- Ansichten, in der Reihenfolge ihrer Abhängigkeiten\n\n'+(s.ansichten||[]).map(vw).join('\n')+'\n-- Funktionen, die eine Ansicht als Ergebnistyp haben\n\n'+f.filter(function(x){return x.nach_ansichten}).map(fn).join('\n');
+}
+function sichRegeln(s){
+ var L=['-- Schritt 3 von 5: Trigger, Zeilenschutz und Zugriffsregeln (Datensicherung Zahlungstool)',''];
+ (s.tabellen||[]).forEach(function(t){(t.trigger||[]).forEach(function(x){L.push(x+';')})});
+ L.push('');
+ (s.tabellen||[]).forEach(function(t){
+  var n=sichQ(t.schema)+'.'+sichQ(t.tabelle);
+  if(t.rls)L.push('alter table '+n+' enable row level security;');
+  (t.regeln||[]).forEach(function(p){
+   var rollen=(Array.isArray(p.rollen)?p.rollen:String(p.rollen||'').replace(/[{}]/g,'').split(',')).filter(Boolean).join(', ');
+   L.push('create policy '+sichQ(p.name)+' on '+n+' as '+(p.permissive||'PERMISSIVE')+' for '+p.befehl+' to '+(rollen||'public')+(p.using?' using ('+p.using+')':'')+(p.check?' with check ('+p.check+')':'')+';');
+  });
+ });
+ if((s.ablage_regeln||[]).length){L.push('','-- Regeln der Dateiablage (storage.objects)');(s.ablage_regeln||[]).forEach(function(p){
+  var rollen=(Array.isArray(p.rollen)?p.rollen:String(p.rollen||'').replace(/[{}]/g,'').split(',')).filter(Boolean).join(', ');
+  L.push('create policy '+sichQ(p.name)+' on storage.objects for '+p.befehl+' to '+(rollen||'public')+(p.using?' using ('+p.using+')':'')+(p.check?' with check ('+p.check+')':'')+';')})}
+ return L.join('\n')+'\n';
+}
+function sichSequenzen(s){return '-- Schritt 5 von 5: Stand der Zähler nach dem Einspielen der Daten setzen\n'+(s.sequenzen||[]).filter(function(q){return q.letzter_wert!=null}).map(function(q){return "select setval('"+sichQ(q.schema)+'.'+sichQ(q.name)+"', "+q.letzter_wert+', true);'}).join('\n')+'\n'}
+function sichDatenSql(schema,tabelle,zeilen,spalten){
+ if(!zeilen.length)return '';
+ var cols=(spalten||[]).filter(function(c){return !c.generiert}).map(function(c){return sichQ(c.name)}).join(', ');
+ var js='['+zeilen.join(',\n')+']',tag='$wmdaten$';while(js.indexOf(tag)>=0)tag='$wm'+Math.random().toString(36).slice(2,8)+'$';
+ var n=sichQ(schema)+'.'+sichQ(tabelle);
+ return '-- '+schema+'.'+tabelle+': '+zeilen.length+' Zeilen\ninsert into '+n+(cols?' ('+cols+')':'')+' overriding system value select '+(cols||'*')+' from json_populate_recordset(null::'+n+', '+tag+js+tag+'::json);\n';
+}
+function sichLiesmich(zeit,verschl){
+ return ['DATENSICHERUNG – CJ Warnow Moments UG (haftungsbeschränkt)',
+ 'Erstellt am '+sichZeit(zeit)+' mit dem Zahlungstool, Version '+VERSION+'.',
+ 'Verschlüsselt: '+(verschl?'ja (AES-256, Passwort nötig)':'nein'),
+ '',
+ 'INHALT',
+ '- daten/      Alle Tabellen der Datenbank, je Tabelle vollständig als .json und zum Lesen in Excel als .csv',
+ '- dateien/    Alle Dateien der Ablage: Belege unter dateien/belege/, Mahnungen unter dateien/dunning-documents/',
+ '- struktur/   Aufbau der Datenbank als Übersicht (struktur.json)',
+ '- wiederherstellung/   SQL-Dateien 1 bis 5, um die Datenbank in einem neuen Projekt wieder aufzubauen',
+ '- manifest.json        Zeilen je Tabelle, Anzahl Dateien, Hinweise zur Sicherung',
+ '- pruefsummen.sha256   SHA-256-Prüfsumme jeder Datei in diesem Archiv',
+ '',
+ 'ÖFFNEN',
+ '- Verschlüsselte Sicherungen öffnen Sie mit 7-Zip (Windows) oder Keka bzw. The Unarchiver (Mac).',
+ '  Der eingebaute Entpacker von Windows und macOS kann AES-verschlüsselte ZIP-Dateien nicht öffnen.',
+ '- Vollständigkeit prüfen: im Zahlungstool unter Buchhaltung → Datensicherung → „Sicherung prüfen“.',
+ '  Oder nach dem Entpacken im Ordner (Mac/Linux): shasum -a 256 -c pruefsummen.sha256',
+ '',
+ 'BELEGE FINDEN',
+ '- daten/public/fibu_belege.csv enthält je Beleg die Belegnummer (BEL-…) und in der Spalte storage_pfad',
+ '  den Pfad der Datei unter dateien/belege/.',
+ '',
+ 'WIEDERHERSTELLEN (mit fachkundiger Hilfe)',
+ '1. Neues Supabase-Projekt anlegen.',
+ '2. Im SQL-Editor die Dateien aus wiederherstellung/ der Reihe nach ausführen:',
+ '   1-tabellen.sql, 2-funktionen-und-ansichten.sql, 3-trigger-und-zugriffsregeln.sql, 4-daten.sql, 5-zaehler.sql.',
+ '   Ist 4-daten.sql für den SQL-Editor zu groß, die Datei mit psql einspielen.',
+ '4. Die Dateien aus dateien/<ablage>/ in die gleichnamigen Ablagen hochladen (Pfade beibehalten).',
+ '5. Benutzerkonten sind nicht enthalten: neu anlegen und Admins in user_roles eintragen.',
+ '',
+ 'AUFBEWAHREN',
+ '- Zwei Kopien an zwei Orten, z. B. Cloud-Ordner der Firma und ein externer Datenträger.',
+ '- Mindestens 10 Jahre aufbewahren (GoBD, § 147 AO). Ältere Sicherungen nicht löschen.',
+ '- Das Passwort getrennt und sicher aufbewahren. Ohne Passwort ist die Sicherung nicht lesbar.',
+ ''].join('\r\n');
+}
+function sichZeitlimit(e){return /statement timeout|canceling statement|57014/i.test((e&&(e.message||e.code))||'')}
+async function sichErstellen(pw,meldung){
+ var aktuell='Start';
+ var step=function(t){aktuell=t;meldung(t)};
+ try{return await sichErstellenIntern(pw,step)}
+ catch(e){var m=(e&&e.message)||String(e);if(sichZeitlimit(e))m='Zeitlimit der Datenbank überschritten';throw new Error(m+' – beim Schritt „'+aktuell.replace(/ …$/,'')+'“')}
+}
+async function sichErstellenIntern(pw,step){
+ var zipLib=await sichLadeZip(),c=client(),zeit=new Date(),warn=[];
+ step('Inhaltsverzeichnis lesen …');
+ var inh=await must(c.rpc('fibu_sicherung_inhalt'));
+ if(inh.hinweis)warn.push(inh.hinweis);
+ var struktur={},teile=['tabellen','ansichten','funktionen','sonstiges'];
+ for(var ti=0;ti<teile.length;ti++){step('Aufbau der Datenbank lesen ('+(ti+1)+' von 4: '+teile[ti]+') …');var stk=await must(c.rpc('fibu_sicherung_struktur',{p_teil:teile[ti]}));Object.keys(stk||{}).forEach(function(k){struktur[k]=stk[k]})}
+ var belege=await must(c.from('fibu_belege').select('belegnummer,storage_pfad,sha256,groesse_bytes'))||[];
+ var mahn=[];try{mahn=await must(c.from('dunning_documents').select('storage_bucket,storage_path,file_size_bytes'))||[]}catch(e){warn.push('Mahnungsliste nicht lesbar: '+e.message)}
+ var files={};
+ (inh.dateien||[]).forEach(function(f){files[f.bucket+'/'+f.name]={bucket:f.bucket,name:f.name,groesse:f.groesse}});
+ belege.forEach(function(b){if(!b.storage_pfad)return;var k='belege/'+b.storage_pfad;files[k]=files[k]||{bucket:'belege',name:b.storage_pfad,groesse:b.groesse_bytes};files[k].sha=b.sha256;files[k].beleg=b.belegnummer});
+ mahn.forEach(function(m){if(!m.storage_path)return;var bk=m.storage_bucket||'dunning-documents',k=bk+'/'+m.storage_path;files[k]=files[k]||{bucket:bk,name:m.storage_path,groesse:m.file_size_bytes}});
+ if(!(inh.dateien||[]).length&&belege.length)warn.push('Das Dateiverzeichnis der Ablage war leer; gesichert wurden die Dateien laut Belegarchiv und Mahnungsliste.');
+ var liste=Object.keys(files).sort().map(function(k){return files[k]});
+ var zw=new zipLib.ZipWriter(new zipLib.BlobWriter('application/zip'),pw?{password:pw,encryptionStrength:3,zipCrypto:false}:{});
+ var sums=[];
+ async function add(pfad,daten,level){
+  var bytes=typeof daten==='string'?new TextEncoder().encode(daten):daten;
+  var h=await sichSha(bytes);sums.push(h+'  '+pfad);
+  await zw.add(pfad,new zipLib.Uint8ArrayReader(bytes),{level:level==null?6:level});
+  return h;
+ }
+ await add('LIESMICH.txt',sichLiesmich(zeit,!!pw));
+ var tabellen=[],zeilen=0,datenSql=['-- Schritt 4 von 5: Daten (Datensicherung Zahlungstool). Trigger und Fremdschlüssel ruhen während des Einspielens.','set session_replication_role = replica;',''],spaltenVon={};
+ (struktur.tabellen||[]).forEach(function(x){spaltenVon[x.schema+'.'+x.tabelle]=x.spalten||[]});
+ for(var i=0;i<inh.tabellen.length;i++){
+  var t=inh.tabellen[i],js=[],csv=[];
+  step('Tabelle '+(i+1)+' von '+inh.tabellen.length+': '+t.schema+'.'+t.tabelle);
+  var off=0,lim=SICH_SEITE,maxB=SICH_BYTES,gesamt=null,paket=0;
+  for(;;){
+   var teil;
+   try{teil=await must(c.rpc('fibu_sicherung_tabelle',{p_schema:t.schema,p_tabelle:t.tabelle,p_offset:off,p_limit:lim,p_max_bytes:maxB}))}
+   catch(e){
+    if(sichZeitlimit(e)&&(lim>1||maxB>20000)){lim=Math.max(1,Math.floor(lim/2));maxB=Math.max(20000,Math.floor(maxB/2));step('Tabelle '+(i+1)+' von '+inh.tabellen.length+': '+t.schema+'.'+t.tabelle+' (kleinere Pakete) …');continue}
+    throw e;
+   }
+   if(off===0&&teil&&teil.gesamt!=null)gesamt=Number(teil.gesamt);
+   var anz=Number(teil&&teil.anzahl)||0;paket++;
+   if(anz){js=js.concat(teil.json.split('\n'));csv=csv.concat(teil.csv.split('\r\n'))}
+   off+=anz;
+   if(!teil||teil.ende||!anz)break;
+   if(paket%5===0)step('Tabelle '+(i+1)+' von '+inh.tabellen.length+': '+t.schema+'.'+t.tabelle+' ('+off+' Zeilen) …');
+  }
+  var soll=gesamt!=null?gesamt:Number(t.zeilen);
+  if(js.length!==soll)warn.push(t.schema+'.'+t.tabelle+': '+js.length+' statt '+soll+' Zeilen (während der Sicherung geändert?)');
+  var basis='daten/'+t.schema+'/'+t.tabelle,sp=spaltenVon[t.schema+'.'+t.tabelle]||[];
+  await add(basis+'.json','[\n'+js.join(',\n')+(js.length?'\n':'')+']\n');
+  await add(basis+'.csv','﻿'+sp.map(function(x){return x.name}).join(';')+'\r\n'+csv.map(function(z){return z+'\r\n'}).join(''));
+  datenSql.push(sichDatenSql(t.schema,t.tabelle,js,sp));
+  tabellen.push({schema:t.schema,tabelle:t.tabelle,zeilen:js.length,schluessel:t.schluessel});zeilen+=js.length;
+ }
+ step('Aufbau der Datenbank speichern …');
+ await add('struktur/struktur.json',JSON.stringify(struktur,null,1));
+ await add('wiederherstellung/1-tabellen.sql',sichDdl(struktur));
+ await add('wiederherstellung/2-funktionen-und-ansichten.sql',sichFunktionen(struktur));
+ await add('wiederherstellung/3-trigger-und-zugriffsregeln.sql',sichRegeln(struktur));
+ datenSql.push('set session_replication_role = origin;');
+ await add('wiederherstellung/4-daten.sql',datenSql.join('\n')+'\n');
+ await add('wiederherstellung/5-zaehler.sql',sichSequenzen(struktur));
+ var ok=0,fehler=[],belegOk=0,belegFalsch=[],bytesDateien=0;
+ for(var j=0;j<liste.length;j++){
+  var f=liste[j];step('Datei '+(j+1)+' von '+liste.length+': '+f.name);
+  var r;try{r=await c.storage.from(f.bucket).download(f.name)}catch(e){r={error:e}}
+  if(!r||r.error||!r.data){fehler.push(f.bucket+'/'+f.name+': '+((r&&r.error&&r.error.message)||'nicht lesbar'));continue}
+  var bytes=new Uint8Array(await r.data.arrayBuffer());bytesDateien+=bytes.length;
+  var h=await add('dateien/'+f.bucket+'/'+f.name,bytes,0);ok++;
+  if(f.sha){if(f.sha===h)belegOk++;else belegFalsch.push((f.beleg||'')+' '+f.name)}
+ }
+ if(fehler.length)warn.push(fehler.length+' Datei(en) nicht lesbar: '+fehler.slice(0,10).join(' · ')+(fehler.length>10?' …':''));
+ if(belegFalsch.length)warn.push(belegFalsch.length+' Beleg(e) weichen von der beim Hochladen gespeicherten Prüfsumme ab: '+belegFalsch.slice(0,10).join(' · '));
+ var manifest={programm:'Zahlungstool',version:VERSION,erstellt:zeit.toISOString(),firma:'CJ Warnow Moments UG (haftungsbeschränkt)',
+  verschluesselt:!!pw,datenbank:inh.datenbank,postgres:inh.postgres,tabellen:tabellen,zeilen_gesamt:zeilen,
+  dateien:{anzahl:ok,bytes:bytesDateien,nicht_lesbar:fehler,belege_mit_pruefsumme_ok:belegOk,belege_pruefsumme_abweichend:belegFalsch},hinweise:warn};
+ await add('manifest.json',JSON.stringify(manifest,null,1));
+ await zw.add('pruefsummen.sha256',new zipLib.TextReader(sums.join('\n')+'\n'),{level:6});
+ step('ZIP-Datei abschließen …');
+ var blob=await zw.close();
+ step('Prüfsumme der ZIP-Datei berechnen …');
+ var zipSha=await sichSha(new Uint8Array(await blob.arrayBuffer()));
+ var name='Datensicherung-WarnowMoments-'+sichStempel(zeit)+(pw?'':'-unverschluesselt')+'.zip';
+ var u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},60000);
+ step('Sicherung protokollieren …');
+ await must(c.rpc('fibu_sicherung_protokollieren',{p:{dateiname:name,sha256:zipSha,bytes:blob.size,verschluesselt:!!pw,tabellen:tabellen.length,zeilen:zeilen,dateien:ok,dateien_fehler:fehler.length,belege_geprueft:belegOk,hinweise:warn.join(' | ')}}));
+ return {name:name,sha:zipSha,bytes:blob.size,tabellen:tabellen.length,zeilen:zeilen,dateien:ok,fehler:fehler,belegOk:belegOk,belegFalsch:belegFalsch,warn:warn};
+}
+async function sichPruefen(file,pw,step){
+ var zipLib=await sichLadeZip();
+ step('Datei lesen …');
+ var buf=new Uint8Array(await file.arrayBuffer()),zipSha=await sichSha(buf);
+ var reader=new zipLib.ZipReader(new zipLib.Uint8ArrayReader(buf),pw?{password:pw}:{});
+ try{
+  var entries=await reader.getEntries(),map={};
+  entries.forEach(function(e){if(!e.directory)map[e.filename]=e});
+  if(!map['pruefsummen.sha256']||!map['manifest.json'])throw new Error('Das ist keine Datensicherung des Zahlungstools (pruefsummen.sha256 oder manifest.json fehlt).');
+  var verschl=entries.some(function(e){return e.encrypted});
+  if(verschl&&!pw)throw new Error('Die Sicherung ist verschlüsselt. Bitte das Passwort eingeben.');
+  var sumText,manifest;
+  try{sumText=await map['pruefsummen.sha256'].getData(new zipLib.TextWriter());manifest=JSON.parse(await map['manifest.json'].getData(new zipLib.TextWriter()))}
+  catch(e){if(/password/i.test(e.message||''))throw new Error('Das Passwort ist falsch.');throw e}
+  var zeilenListe=sumText.split('\n').filter(Boolean),fehlt=[],falsch=[],n=0;
+  for(var i=0;i<zeilenListe.length;i++){
+   var m=zeilenListe[i].match(/^([0-9a-f]{64})  (.+)$/);if(!m)continue;
+   if(i%10===0)step('Prüfe Datei '+(i+1)+' von '+zeilenListe.length+' …');
+   var e=map[m[2]];if(!e){fehlt.push(m[2]);continue}
+   var d=await e.getData(new zipLib.Uint8ArrayWriter());
+   if(await sichSha(d)!==m[1])falsch.push(m[2]);n++;
+  }
+  var ok=!fehlt.length&&!falsch.length;
+  var ergebnis=(ok?'in Ordnung':'FEHLER')+': '+n+' von '+zeilenListe.length+' Dateien geprüft'+(fehlt.length?', '+fehlt.length+' fehlen':'')+(falsch.length?', '+falsch.length+' beschädigt':'');
+  var treffer=0;try{treffer=await must(client().rpc('fibu_sicherung_geprueft',{p_sha256:zipSha,p_ergebnis:ergebnis}))}catch(e){}
+  return {ok:ok,n:n,gesamt:zeilenListe.length,fehlt:fehlt,falsch:falsch,manifest:manifest,sha:zipSha,treffer:treffer,ergebnis:ergebnis,verschl:verschl};
+ }finally{try{await reader.close()}catch(e){}}
+}
+VIEW_RENDER.sicherung=async function(){
+ var log;
+ try{log=await must(client().from('fibu_datensicherungen').select('*').order('erstellt_am',{ascending:false}).limit(24))||[]}
+ catch(e){if(sichFehlt(e))return '<div class="note">Für die Datensicherung bitte zuerst <b>Skript 70</b> in Supabase ausführen.</div>';throw e}
+ var last=log[0],tage=last?Math.floor((Date.now()-Date.parse(last.erstellt_am))/864e5):null;
+ var stand=!last?'<div class="fb-msg err"><b>Es gibt noch keine Datensicherung.</b> Der Free-Tarif von Supabase sichert nichts. Bitte jetzt die erste Sicherung erstellen.</div>':
+  (tage>31?'<div class="fb-msg err">Die letzte Sicherung ist '+tage+' Tage alt ('+sichZeit(last.erstellt_am)+'). Bitte eine neue erstellen.</div>':
+   '<div class="fb-msg">Letzte Sicherung: '+sichZeit(last.erstellt_am)+(tage===0?' (heute)':' (vor '+tage+' Tag'+(tage===1?'':'en')+')')+'.</div>');
+ return stand+
+  '<div class="note"><b>Was gesichert wird:</b> alle Tabellen der Datenbank (vollständig, als JSON und CSV), der Aufbau der Datenbank (Tabellen, Funktionen, Zugriffsregeln) und alle Dateien der Ablage, also alle Belege und Mahnungen. Jede Datei bekommt eine Prüfsumme; bei Belegen wird sie mit der beim Hochladen gespeicherten verglichen. Ergebnis ist eine ZIP-Datei auf diesem Rechner.<br><b>Wann:</b> nach jeder Festschreibung, mindestens einmal im Monat.</div>'+
+  '<style>.fb-sich-row{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0}.fb-sich-row>div{flex:1 1 260px;max-width:420px}.fb-sich-row label{display:block;font-weight:600;margin-bottom:4px}.fb-sich-row input[type=password],.fb-sich-row input[type=file]{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fff}</style>'+
+  '<h3 style="margin:16px 0 8px">Neue Sicherung erstellen</h3>'+
+  '<div class="fb-sich-row"><div><label>Passwort (mindestens 12 Zeichen)</label><input type="password" id="fbSichPw1" autocomplete="new-password"></div><div><label>Passwort wiederholen</label><input type="password" id="fbSichPw2" autocomplete="new-password"></div></div>'+
+  '<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="fbSichOhne"> Ohne Passwort sichern (nicht empfohlen: die Datei enthält Kunden- und Bankdaten)</label>'+
+  '<p class="fb-muted">Das Passwort verschlüsselt die Datei mit AES-256. Ohne Passwort ist die Sicherung nicht mehr lesbar: bitte im Passwortmanager speichern und zusätzlich versiegelt bei den Firmenunterlagen hinterlegen. Bitte während der Sicherung auf dieser Seite bleiben.</p>'+
+  '<div class="fb-actions" style="justify-content:flex-start"><button type="button" class="btn btn-primary" data-fbsich-start>Sicherung erstellen</button></div>'+
+  '<div id="fbSichStatus" class="fb-muted" style="margin-top:8px"></div>'+
+  '<div class="note" style="margin-top:12px"><b>Danach:</b> 1. Die Datei aus dem Download-Ordner an zwei Orte kopieren, z. B. in den Cloud-Ordner der Firma und auf einen USB-Stick oder eine Festplatte, die nicht dauerhaft am Rechner hängt. 2. Unten mit „Sicherung prüfen“ kontrollieren, dass sich die Datei öffnen lässt. 3. Alte Sicherungen nicht löschen; aufbewahren mindestens 10 Jahre.</div>'+
+  '<h3 style="margin:16px 0 8px">Bisherige Sicherungen</h3>'+
+  (log.length?'<div class="table-wrap" style="overflow:auto"><table class="s9table"><tr><th>Erstellt</th><th>Datei</th><th>Inhalt</th><th>Größe</th><th>Geprüft</th></tr>'+
+   log.map(function(x){return '<tr><td style="white-space:nowrap">'+esc(sichZeit(x.erstellt_am))+'</td><td>'+esc(x.dateiname)+'<div class="fb-muted">'+(x.verschluesselt?'verschlüsselt':'<span class="fb-warn">unverschlüsselt</span>')+' · SHA-256 '+esc(String(x.sha256).slice(0,12))+'…</div>'+(x.hinweise?'<div class="fb-warn">'+esc(x.hinweise)+'</div>':'')+'</td>'+
+    '<td>'+num(x.tabellen)+' Tabellen, '+num(x.zeilen).toLocaleString('de-DE')+' Zeilen<div class="fb-muted">'+num(x.dateien)+' Dateien'+(num(x.dateien_fehler)?', <span class="fb-bad">'+num(x.dateien_fehler)+' nicht lesbar</span>':'')+' · '+num(x.belege_geprueft)+' Belege mit Prüfsumme bestätigt</div></td>'+
+    '<td style="white-space:nowrap">'+esc(sichGroesse(x.bytes))+'</td><td>'+(x.geprueft_am?esc(sichZeit(x.geprueft_am))+'<div class="'+(/^in Ordnung/.test(x.pruefung_ergebnis||'')?'fb-ok':'fb-bad')+'">'+esc(x.pruefung_ergebnis||'')+'</div>':'<span class="fb-warn">noch nicht geprüft</span>')+'</td></tr>'}).join('')+'</table></div>':'<p class="fb-muted">Noch keine.</p>')+
+  '<h3 style="margin:16px 0 8px">Sicherung prüfen</h3>'+
+  '<p class="fb-muted">Öffnet eine Sicherungsdatei, prüft jede enthaltene Datei gegen ihre Prüfsumme und vermerkt das Ergebnis oben. Die Datei wird dabei nicht hochgeladen.</p>'+
+  '<div class="fb-sich-row"><div><label>Sicherungsdatei (.zip)</label><input type="file" id="fbSichDatei" accept=".zip,application/zip"></div><div><label>Passwort</label><input type="password" id="fbSichPw3" autocomplete="off"></div></div>'+
+  '<div class="fb-actions" style="justify-content:flex-start"><button type="button" class="btn btn-secondary" data-fbsich-check>Sicherung prüfen</button></div>'+
+  '<div id="fbSichCheck" style="margin-top:8px">'+(state.sichCheckHtml||'')+'</div>';
+};
+VIEW_WIRE.sicherung=function(){
+ var g=host(),st=g.querySelector('#fbSichStatus'),btn=g.querySelector('[data-fbsich-start]');
+ if(btn)btn.onclick=async function(){
+  if(state.sichLaeuft)return;
+  var p1=g.querySelector('#fbSichPw1').value,p2=g.querySelector('#fbSichPw2').value,ohne=g.querySelector('#fbSichOhne').checked,pw=null;
+  if(!ohne){
+   if(p1.length<12)return alert('Bitte ein Passwort mit mindestens 12 Zeichen eingeben.');
+   if(p1!==p2)return alert('Die beiden Passwörter stimmen nicht überein.');
+   pw=p1;
+  }else if(!confirm('Wirklich ohne Passwort sichern? Die Datei enthält Kunden-, Rechnungs- und Bankdaten und ist dann für jeden lesbar, der sie in die Hände bekommt.'))return;
+  state.sichLaeuft=true;btn.disabled=true;btn.textContent='Sicherung läuft …';
+  var step=function(t){st.textContent=t};
+  try{
+   var r=await sichErstellen(pw,step);
+   var probleme=r.fehler.length||r.belegFalsch.length;
+   say('Datensicherung erstellt: '+r.name+' ('+sichGroesse(r.bytes)+', '+r.tabellen+' Tabellen, '+r.zeilen.toLocaleString('de-DE')+' Zeilen, '+r.dateien+' Dateien). '+(probleme?'Achtung: '+r.warn.join(' · '):'Bitte die Datei jetzt an zwei Orte kopieren und unten prüfen.'),!!probleme);
+  }catch(e){say('Datensicherung fehlgeschlagen: '+(e.message||String(e)),true)}
+  finally{state.sichLaeuft=false;render()}
+ };
+ var chk=g.querySelector('[data-fbsich-check]'),out=g.querySelector('#fbSichCheck');
+ if(chk)chk.onclick=async function(){
+  var f=g.querySelector('#fbSichDatei').files[0],pw=g.querySelector('#fbSichPw3').value;
+  if(!f)return alert('Bitte die Sicherungsdatei auswählen.');
+  chk.disabled=true;var step=function(t){out.innerHTML='<span class="fb-muted">'+esc(t)+'</span>'};
+  try{
+   var r=await sichPruefen(f,pw||null,step),m=r.manifest||{};
+   state.sichCheckHtml='<div class="fb-msg'+(r.ok?'':' err')+'"><b>'+(r.ok?'Sicherung in Ordnung.':'Sicherung fehlerhaft.')+'</b> '+r.n+' von '+r.gesamt+' Dateien geprüft'+(r.fehlt.length?', '+r.fehlt.length+' fehlen':'')+(r.falsch.length?', '+r.falsch.length+' beschädigt':'')+'.'+
+    '<br>Erstellt '+esc(m.erstellt?sichZeit(m.erstellt):'?')+' · '+num((m.tabellen||[]).length)+' Tabellen, '+num(m.zeilen_gesamt).toLocaleString('de-DE')+' Zeilen, '+num(m.dateien&&m.dateien.anzahl)+' Dateien · '+(r.verschl?'verschlüsselt':'unverschlüsselt')+
+    (r.treffer?'<br>Im Protokoll vermerkt.':'<br><span class="fb-muted">Diese Datei steht nicht im Protokoll (anderer Stand oder nachträglich verändert).</span>')+
+    (r.fehlt.length||r.falsch.length?'<br>'+esc(r.fehlt.concat(r.falsch).slice(0,10).join(' · ')):'')+'</div>';
+   out.innerHTML=state.sichCheckHtml;
+   if(r.treffer)render();
+  }catch(e){out.innerHTML='<div class="fb-msg err">'+esc(e.message||String(e))+'</div>'}
+  finally{chk.disabled=false}
+ };
+};
 /* ---------- Eingangsrechnung hinzufügen: Beleg-Pflicht + Kategorien aus dem Kontenplan ---------- */
 function toast(text,err){
  var t=document.createElement('div');t.className='wm-fb-toast'+(err?' err':'');t.textContent=text;
@@ -13130,7 +13432,7 @@ body{font-family:'Montserrat','Segoe UI',Tahoma,Geneva,Verdana,sans-serif!import
   var move=function(){var n=panel.nextSibling;while(n){var nx=n.nextSibling;panel.appendChild(n);n=nx;}};
   move();
   new MutationObserver(function(){if(panel.nextSibling)move();}).observe(app,{childList:true});
-  var foot=document.createElement('div');foot.id='wm14foot';foot.textContent='Zahlungen & Buchhaltung · Version 14.5';
+  var foot=document.createElement('div');foot.id='wm14foot';foot.textContent='Zahlungen & Buchhaltung · Version 14.7';
   app.insertAdjacentElement('afterend',foot);
   new MutationObserver(sync).observe(tabs,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
   watchPanel();
